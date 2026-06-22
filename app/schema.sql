@@ -34,6 +34,21 @@ CREATE INDEX IF NOT EXISTS qa_items_permission_idx ON qa_items (permission);
 -- group_id 自增序列（新增问答组时取下一个值）
 CREATE SEQUENCE IF NOT EXISTS qa_group_seq;
 
+-- 启用标记：软归档时置为 false，检索时跳过（保留数据可恢复）
+ALTER TABLE qa_items ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE;
+CREATE INDEX IF NOT EXISTS qa_items_active_idx ON qa_items (active);
+
+-- ============ 文档目录表（来源文件生命周期管理） ============
+CREATE TABLE IF NOT EXISTS documents (
+    id            BIGSERIAL PRIMARY KEY,
+    filename      TEXT UNIQUE NOT NULL,        -- 与 qa_items.source_doc 里提取的文件名一致
+    title         TEXT,
+    status        TEXT NOT NULL DEFAULT 'active',  -- active / deprecated
+    note          TEXT,
+    deprecated_at TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- ============ 未命中 / 反馈记录表 ============
 -- 兜底拒答、低分命中、用户点踩都进这里，供管理后台人工补充
 CREATE TABLE IF NOT EXISTS miss_log (

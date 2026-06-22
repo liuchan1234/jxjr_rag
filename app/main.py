@@ -8,7 +8,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from . import config, auth, store, retrieval, llm, importer, stats, pdfs
+from . import config, auth, store, retrieval, llm, importer, stats, pdfs, documents
 from .db import init_db
 from .sources import build_sources, sse
 
@@ -277,6 +277,38 @@ async def api_pdf_bulk(files: list[UploadFile] = File(...), _=Depends(auth.requi
 def api_pdf_delete(name: str, _=Depends(auth.require_admin)):
     pdfs.delete_pdf(name)
     return {"ok": True}
+
+
+# ---------------- 文档生命周期管理 ----------------
+
+@app.get("/api/admin/documents")
+def api_documents(_=Depends(auth.require_admin)):
+    return {"items": documents.list_documents()}
+
+
+@app.get("/api/admin/documents/impact")
+def api_doc_impact(filename: str, _=Depends(auth.require_admin)):
+    return documents.impact(filename)
+
+
+class DeprecateIn(BaseModel):
+    filename: str
+    mode: str = "soft"          # soft / hard
+    drop_pdf: bool = False
+
+
+@app.post("/api/admin/documents/deprecate")
+def api_doc_deprecate(body: DeprecateIn, _=Depends(auth.require_admin)):
+    return documents.deprecate(body.filename, body.mode, body.drop_pdf)
+
+
+class RestoreIn(BaseModel):
+    filename: str
+
+
+@app.post("/api/admin/documents/restore")
+def api_doc_restore(body: RestoreIn, _=Depends(auth.require_admin)):
+    return documents.restore(body.filename)
 
 
 @app.get("/healthz")

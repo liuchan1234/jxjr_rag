@@ -12,7 +12,7 @@ def _row_to_dict(row) -> dict:
 
 
 def _vector_search(query_vec, topk: int) -> list[dict]:
-    sql = f"SELECT {_COLS} FROM qa_items ORDER BY embedding <=> %s::vector LIMIT %s"
+    sql = f"SELECT {_COLS} FROM qa_items WHERE active ORDER BY embedding <=> %s::vector LIMIT %s"
     with get_pool().connection() as conn:
         rows = conn.execute(sql, (vec_literal(query_vec), topk)).fetchall()
     return [_row_to_dict(r) for r in rows]
@@ -27,7 +27,7 @@ def _keyword_search(keywords: list[str], limit: int = 20) -> list[dict]:
         clauses.append("(question ILIKE %s OR tags ILIKE %s)")
         params.extend([f"%{kw}%", f"%{kw}%"])
     where = " OR ".join(clauses)
-    sql = f"SELECT {_COLS} FROM qa_items WHERE {where} LIMIT %s"
+    sql = f"SELECT {_COLS} FROM qa_items WHERE ({where}) AND active LIMIT %s"
     params.append(limit)
     with get_pool().connection() as conn:
         rows = conn.execute(sql, params).fetchall()

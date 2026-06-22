@@ -76,7 +76,7 @@
   <h1>管理后台</h1>
   <span class="tab active" data-tab="qa">问答管理</span>
   <span class="tab" data-tab="import">数据导入</span>
-  <span class="tab" data-tab="pdf">PDF管理</span>
+  <span class="tab" data-tab="pdf">文档管理</span>
   <span class="tab" data-tab="stats">数据统计</span>
   <span class="tab" data-tab="miss">未命中清单</span>
   <a href="/">← 去聊天页</a> <a href="/logout">退出</a>
@@ -143,7 +143,7 @@
     </div>
 
     <div class="card">
-      <h4 style="margin:0 0 10px;">引用文件清单</h4>
+      <h4 style="margin:0 0 10px;">文档清单</h4>
       <div id="pdf-list"></div>
     </div>
     <!-- 逐行上传用的隐藏 input -->
@@ -584,28 +584,72 @@ async function purgeLogs() {
 let _pdfRowTarget = null;   // 当前逐行上传对应的标准文件名
 
 async function loadPdfs() {
-  const r = await fetch("/api/admin/pdfs");
+  const r = await fetch("/api/admin/documents");
   if (!r.ok) { alert("加载失败：" + (await r.text())); return; }
-  const d = await r.json();
+  const items = (await r.json()).items;
+  const present = items.filter(x => x.pdf_present).length;
+  const missing = items.filter(x => !x.pdf_present).length;
+  const deprecated = items.filter(x => x.status === "deprecated").length;
   document.getElementById("pdf-summary").innerHTML =
-    `共引用 <b>${d.total}</b> 个文件，已上传 <b style="color:#16a34a">${d.present}</b> 个，` +
-    `缺失 <b style="color:#dc2626">${d.missing}</b> 个。` +
-    (d.extra.length ? `<span style="color:#9ca3af">（另有 ${d.extra.length} 个已上传但库里未引用）</span>` : "");
+    `共 <b>${items.length}</b> 个文档：PDF 已上传 <b style="color:#16a34a">${present}</b>、` +
+    `缺失 <b style="color:#dc2626">${missing}</b>；已废弃 <b>${deprecated}</b>。`;
 
-  const rows = d.referenced.map(x => {
-    const status = x.present
-      ? `<span class="pill g">✓ 已上传</span>`
-      : `<span class="pill r">✗ 缺失</span>`;
-    const actions = x.present
-      ? `<a class="pill" style="background:#eef2ff;color:#3730a3;text-decoration:none" href="/docs/${encodeURIComponent(x.name)}" target="_blank">打开</a>
-         <button class="ghost" onclick="pdfRowUpload('${encodeURIComponent(x.name)}')">替换</button>
-         <button class="danger" onclick="pdfDelete('${encodeURIComponent(x.name)}')">删除</button>`
-      : `<button onclick="pdfRowUpload('${encodeURIComponent(x.name)}')">上传</button>`;
-    return `<tr><td>${esc(x.name)}</td><td>${status}</td><td class="num">${actions}</td></tr>`;
+  const enc = encodeURIComponent;
+  const rows = items.map(x => {
+    const n = x.filename;
+    const pdf = x.pdf_present
+      ? `<a class="pill" style="background:#eef2ff;color:#3730a3;text-decoration:none" href="/docs/${enc(n)}" target="_blank">打开</a>
+         <button class="ghost" onclick="pdfRowUpload('${enc(n)}')">替换</button>`
+      : `<span class="pill r">✗ 缺失</span> <button onclick="pdfRowUpload('${enc(n)}')">上传</button>`;
+    const st = x.status === "deprecated"
+      ? `<span class="pill r">已废弃</span>` : `<span class="pill g">启用</span>`;
+    const op = x.status === "deprecated"
+      ? `<button class="ghost" onclick="restoreDoc('${enc(n)}')">恢复</button>`
+      : `<button class="danger" onclick="deprecateDoc('${enc(n)}')">废弃…</button>`;
+    return `<tr><td>${esc(n)}</td><td>${pdf}</td><td>${st}</td>
+      <td class="num">${x.active_qa}/${x.total_qa}</td><td class="num">${op}</td></tr>`;
   }).join("");
-  document.getElementById("pdf-list").innerHTML = d.referenced.length
-    ? `<table class="rank"><thead><tr><th>文件名</th><th>状态</th><th class="num">操作</th></tr></thead><tbody>${rows}</tbody></table>`
+  document.getElementById("pdf-list").innerHTML = items.length
+    ? `<table class="rank"><thead><tr><th>文件名</th><th>PDF</th><th>状态</th>
+        <th class="num">启用/引用问答</th><th class="num">操作</th></tr></thead><tbody>${rows}</tbody></table>`
     : "<p style='color:#9ca3af'>知识库里还没有引用任何文件</p>";
+}
+
+async function deprecateDoc(encodedName) {
+  const name = decodeURIComponent(encodedName);
+  // 先预览影响
+  const ir = await fetch("/api/admin/documents/impact?filename=" + encodeURIComponent(name));
+  const im = await ir.json();
+  const base = `废弃《${name}》：将处理 ${im.solo} 条仅属于该文件的问答` +
+    (im.shared ? `；另有 ${im.shared} 条同时引用了其它文件，不会改动。` : "。");
+  // 软归档 or 硬删除
+  const hard = confirm(base + "\n\n点「确定」= 彻底删除（不可恢复，含PDF）；点「取消」后可选软归档。");
+  let mode, drop = false;
+  if (hard) { mode = "hard"; drop = true; }
+  else {
+    if (!confirm(base + "\n\n改为软归档（停用、从检索排除，可随时恢复）？")) return;
+    mode = "soft";
+  }
+  const r = await fetch("/api/admin/documents/deprecate", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename: name, mode, drop_pdf: drop })
+  });
+  const j = await r.json();
+  alert((mode === "hard" ? "已删除 " : "已归档 ") + j.affected + " 条问答" +
+    (j.shared_skipped ? `，跳过共享条目 ${j.shared_skipped} 条` : ""));
+  loadPdfs();
+}
+
+async function restoreDoc(encodedName) {
+  const name = decodeURIComponent(encodedName);
+  if (!confirm(`恢复《${name}》：重新启用其被软归档的问答？`)) return;
+  const r = await fetch("/api/admin/documents/restore", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename: name })
+  });
+  const j = await r.json();
+  alert("已恢复 " + j.restored + " 条问答");
+  loadPdfs();
 }
 
 // 逐行上传：把所选文件按"标准名"存盘
