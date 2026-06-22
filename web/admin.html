@@ -315,8 +315,9 @@ async function saveQA() {
   closeEdit();
   loadQA();
   if (missId) {
+    const groupId = resp.group_id || gid;   // 新增取响应、编辑取原 group_id
     const qs = new URLSearchParams({ status: "resolved", resolution: "supplement", note: body.answer || "" });
-    if (resp.group_id) qs.set("group_id", resp.group_id);
+    if (groupId) qs.set("group_id", groupId);
     await fetch(`/api/admin/misses/${missId}/status?${qs.toString()}`, { method: "POST" });
     document.getElementById("overlay").dataset.missId = "";
   }
@@ -365,11 +366,21 @@ async function loadMisses() {
   });
 }
 
-function supplement(m) {
+async function supplement(m) {
+  // 若已通过补充答案解决过，直接打开那条已存在的问答编辑（带出之前的答案，在原基础上改）
+  if (m.resolved_group_id) {
+    const r = await fetch("/api/admin/qa/" + m.resolved_group_id);
+    if (r.ok) {
+      openEdit(await r.json());
+      document.getElementById("modal-title").textContent = "修改已补充的问答";
+      document.getElementById("overlay").dataset.missId = m.id;
+      return;
+    }
+    // 该问答可能已被删除/废弃，落回新增
+  }
   openEdit(null);
   document.getElementById("f-questions").value = (m.rewritten || m.question);
   document.getElementById("modal-title").textContent = "补充答案（来自未命中）";
-  // 保存后顺手把该未命中标记为已解决
   document.getElementById("overlay").dataset.missId = m.id;
 }
 

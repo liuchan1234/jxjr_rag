@@ -168,6 +168,14 @@ def api_list_qa(search: str = "", _=Depends(auth.require_admin)):
     return {"items": store.list_groups(search)}
 
 
+@app.get("/api/admin/qa/{group_id}")
+def api_get_qa(group_id: int, _=Depends(auth.require_admin)):
+    g = store.get_group(group_id)
+    if not g:
+        raise HTTPException(404, "问答不存在")
+    return g
+
+
 @app.post("/api/admin/qa")
 def api_create_qa(body: GroupIn, _=Depends(auth.require_admin)):
     try:

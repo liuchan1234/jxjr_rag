@@ -31,6 +31,24 @@ def list_groups(search: str = "", limit: int = 200) -> list[dict]:
     return [dict(zip(keys, r)) for r in rows]
 
 
+def get_group(group_id: int) -> dict | None:
+    sql = """
+        SELECT group_id,
+               array_agg(question ORDER BY is_primary DESC, id) AS questions,
+               max(answer) AS answer, max(category) AS category, max(tags) AS tags,
+               max(permission) AS permission, max(source_doc) AS source_doc,
+               max(version) AS version, max(department) AS department
+        FROM qa_items WHERE group_id = %s GROUP BY group_id
+    """
+    with get_pool().connection() as conn:
+        row = conn.execute(sql, (group_id,)).fetchone()
+    if not row:
+        return None
+    keys = ["group_id", "questions", "answer", "category", "tags",
+            "permission", "source_doc", "version", "department"]
+    return dict(zip(keys, row))
+
+
 def _insert_items(conn, group_id: int, data: dict):
     questions: list[str] = [q.strip() for q in data["questions"] if q and q.strip()]
     if not questions:
