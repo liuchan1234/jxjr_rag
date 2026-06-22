@@ -76,6 +76,7 @@
   <h1>管理后台</h1>
   <span class="tab active" data-tab="qa">问答管理</span>
   <span class="tab" data-tab="import">数据导入</span>
+  <span class="tab" data-tab="pdf">PDF管理</span>
   <span class="tab" data-tab="stats">数据统计</span>
   <span class="tab" data-tab="miss">未命中清单</span>
   <a href="/">← 去聊天页</a> <a href="/logout">退出</a>
@@ -127,6 +128,26 @@
       <h3 style="margin:0 0 10px;">导入进度</h3>
       <div id="imp-progress-body" style="font-size:14px;"></div>
     </div>
+  </section>
+
+  <!-- PDF管理 -->
+  <section id="pdf-pane" class="hidden">
+    <div class="card">
+      <div id="pdf-summary" style="margin-bottom:12px;color:#374151;font-size:14px;"></div>
+      <div id="pdf-dropzone" class="dropzone">
+        <div style="font-size:15px;color:#374151;">批量上传：把多个 PDF 拖到这里</div>
+        <div style="font-size:13px;color:#9ca3af;margin-top:4px;">或点击选择；系统按文件名自动匹配引用清单，能对上的自动归位</div>
+      </div>
+      <input type="file" id="pdf-bulk-input" multiple accept=".pdf,.docx,.doc,.xlsx" style="display:none;">
+      <div id="pdf-bulk-result" style="margin-top:10px;font-size:13px;"></div>
+    </div>
+
+    <div class="card">
+      <h4 style="margin:0 0 10px;">引用文件清单</h4>
+      <div id="pdf-list"></div>
+    </div>
+    <!-- 逐行上传用的隐藏 input -->
+    <input type="file" id="pdf-row-input" accept=".pdf,.docx,.doc,.xlsx" style="display:none;">
   </section>
 
   <!-- 数据统计 -->
@@ -217,11 +238,13 @@ document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
   const tab = t.dataset.tab;
   document.getElementById("qa-pane").classList.toggle("hidden", tab !== "qa");
   document.getElementById("import-pane").classList.toggle("hidden", tab !== "import");
+  document.getElementById("pdf-pane").classList.toggle("hidden", tab !== "pdf");
   document.getElementById("stats-pane").classList.toggle("hidden", tab !== "stats");
   document.getElementById("miss-pane").classList.toggle("hidden", tab !== "miss");
   if (tab === "qa") loadQA();
   else if (tab === "miss") loadMisses();
   else if (tab === "stats") loadStats();
+  else if (tab === "pdf") loadPdfs();
 });
 
 function esc(s){ return (s||"").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
@@ -555,6 +578,85 @@ async function purgeLogs() {
   const j = await r.json();
   alert("已删除 " + (j.deleted || 0) + " 条记录");
   loadStats();
+}
+
+// ---- PDF 管理 ----
+let _pdfRowTarget = null;   // 当前逐行上传对应的标准文件名
+
+async function loadPdfs() {
+  const r = await fetch("/api/admin/pdfs");
+  if (!r.ok) { alert("加载失败：" + (await r.text())); return; }
+  const d = await r.json();
+  document.getElementById("pdf-summary").innerHTML =
+    `共引用 <b>${d.total}</b> 个文件，已上传 <b style="color:#16a34a">${d.present}</b> 个，` +
+    `缺失 <b style="color:#dc2626">${d.missing}</b> 个。` +
+    (d.extra.length ? `<span style="color:#9ca3af">（另有 ${d.extra.length} 个已上传但库里未引用）</span>` : "");
+
+  const rows = d.referenced.map(x => {
+    const status = x.present
+      ? `<span class="pill g">✓ 已上传</span>`
+      : `<span class="pill r">✗ 缺失</span>`;
+    const actions = x.present
+      ? `<a class="pill" style="background:#eef2ff;color:#3730a3;text-decoration:none" href="/docs/${encodeURIComponent(x.name)}" target="_blank">打开</a>
+         <button class="ghost" onclick="pdfRowUpload('${encodeURIComponent(x.name)}')">替换</button>
+         <button class="danger" onclick="pdfDelete('${encodeURIComponent(x.name)}')">删除</button>`
+      : `<button onclick="pdfRowUpload('${encodeURIComponent(x.name)}')">上传</button>`;
+    return `<tr><td>${esc(x.name)}</td><td>${status}</td><td class="num">${actions}</td></tr>`;
+  }).join("");
+  document.getElementById("pdf-list").innerHTML = d.referenced.length
+    ? `<table class="rank"><thead><tr><th>文件名</th><th>状态</th><th class="num">操作</th></tr></thead><tbody>${rows}</tbody></table>`
+    : "<p style='color:#9ca3af'>知识库里还没有引用任何文件</p>";
+}
+
+// 逐行上传：把所选文件按"标准名"存盘
+function pdfRowUpload(encodedName) {
+  _pdfRowTarget = decodeURIComponent(encodedName);
+  document.getElementById("pdf-row-input").click();
+}
+
+(function setupPdf() {
+  const rowInput = document.getElementById("pdf-row-input");
+  rowInput.onchange = async () => {
+    if (!rowInput.files.length || !_pdfRowTarget) return;
+    const fd = new FormData();
+    fd.append("name", _pdfRowTarget);
+    fd.append("file", rowInput.files[0]);
+    const r = await fetch("/api/admin/pdfs/upload", { method: "POST", body: fd });
+    rowInput.value = ""; _pdfRowTarget = null;
+    if (!r.ok) { alert("上传失败：" + (await r.text())); return; }
+    loadPdfs();
+  };
+
+  const dz = document.getElementById("pdf-dropzone");
+  const bulk = document.getElementById("pdf-bulk-input");
+  dz.onclick = () => bulk.click();
+  bulk.onchange = () => { pdfBulk(bulk.files); bulk.value = ""; };
+  ["dragenter", "dragover"].forEach(ev =>
+    dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add("drag"); }));
+  ["dragleave", "drop"].forEach(ev =>
+    dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove("drag"); }));
+  dz.addEventListener("drop", e => { if (e.dataTransfer) pdfBulk(e.dataTransfer.files); });
+})();
+
+async function pdfBulk(fileList) {
+  if (!fileList.length) return;
+  const res = document.getElementById("pdf-bulk-result");
+  res.textContent = "上传匹配中…";
+  const fd = new FormData();
+  for (const f of fileList) fd.append("files", f);
+  const r = await fetch("/api/admin/pdfs/bulk", { method: "POST", body: fd });
+  if (!r.ok) { res.textContent = ""; alert("批量上传失败：" + (await r.text())); return; }
+  const d = await r.json();
+  res.innerHTML = `✅ 已归位 ${d.saved.length} 个` +
+    (d.unmatched.length ? `；<span style="color:#dc2626">未匹配 ${d.unmatched.length} 个：${d.unmatched.map(esc).join("、")}</span>（文件名与库里来源名对不上，可用清单里的"上传"按钮逐个指定）` : "");
+  loadPdfs();
+}
+
+async function pdfDelete(encodedName) {
+  const name = decodeURIComponent(encodedName);
+  if (!confirm(`确认删除已上传的「${name}」？聊天页对应链接会失效。`)) return;
+  await fetch("/api/admin/pdfs?name=" + encodeURIComponent(name), { method: "DELETE" });
+  loadPdfs();
 }
 
 // ESC 关闭弹窗

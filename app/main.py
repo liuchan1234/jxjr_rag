@@ -8,7 +8,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from . import config, auth, store, retrieval, llm, importer, stats
+from . import config, auth, store, retrieval, llm, importer, stats, pdfs
 from .db import init_db
 from .sources import build_sources, sse
 
@@ -18,10 +18,10 @@ WEB = BASE.parent / "web"
 app = FastAPI(title="HR 智能问答")
 app.add_middleware(SessionMiddleware, secret_key=config.SESSION_SECRET, max_age=7 * 24 * 3600)
 
-# 源 PDF 静态托管（目录不存在时跳过挂载，避免启动报错）
+# 源 PDF 静态托管：确保目录存在再挂载（上传的 PDF 存这里，链接从 /docs/ 访问）
 _pdf_dir = pathlib.Path(config.PDF_DIR)
-if _pdf_dir.is_dir():
-    app.mount("/docs", StaticFiles(directory=str(_pdf_dir)), name="docs")
+_pdf_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/docs", StaticFiles(directory=str(_pdf_dir)), name="docs")
 
 
 @app.on_event("startup")
@@ -247,6 +247,36 @@ def api_stats(days: int = 30, _=Depends(auth.require_admin)):
 def api_stats_purge(days: int = 90, _=Depends(auth.require_admin)):
     deleted = stats.purge(days)
     return {"deleted": deleted}
+
+
+# ---------------- 源 PDF 补全管理 ----------------
+
+@app.get("/api/admin/pdfs")
+def api_pdfs(_=Depends(auth.require_admin)):
+    return pdfs.list_status()
+
+
+@app.post("/api/admin/pdfs/upload")
+async def api_pdf_upload(name: str = Form(...), file: UploadFile = File(...),
+                         _=Depends(auth.require_admin)):
+    data = await file.read()
+    try:
+        saved = await run_in_threadpool(pdfs.save_pdf, name, data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"saved": saved}
+
+
+@app.post("/api/admin/pdfs/bulk")
+async def api_pdf_bulk(files: list[UploadFile] = File(...), _=Depends(auth.require_admin)):
+    payload = [(f.filename, await f.read()) for f in files]
+    return await run_in_threadpool(pdfs.bulk_upload, payload)
+
+
+@app.delete("/api/admin/pdfs")
+def api_pdf_delete(name: str, _=Depends(auth.require_admin)):
+    pdfs.delete_pdf(name)
+    return {"ok": True}
 
 
 @app.get("/healthz")
