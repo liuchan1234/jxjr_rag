@@ -69,25 +69,30 @@ def _rows_from_csv(path: pathlib.Path):
         yield [_clean_cell(c) for c in (list(row) + [""] * 9)[:9]]
 
 
-def parse_file(path: pathlib.Path) -> list[dict]:
-    """解析单个文件，返回问答组列表。每组含 questions(多问法) + 共享字段。"""
+def parse_file_detailed(path: pathlib.Path) -> dict:
+    """解析单个文件，返回 {"groups": [...], "stats": {...}}，stats 记录跳过情况。"""
     if path.suffix.lower() in (".xlsx", ".xlsm"):
         rows = _rows_from_xlsx(path)
     elif path.suffix.lower() in (".csv", ".tsv"):
         rows = _rows_from_csv(path)
     else:
-        return []
+        return {"groups": [], "stats": {"skipped_empty": 0, "skipped_no_answer": 0}}
 
     groups = []
+    skipped_empty = 0
+    skipped_no_answer = 0
     for cells in rows:
         rec = dict(zip(FIELDS, cells))
         # 跳过表头行与空行
         if rec["std_q"] in ("标准问", "") and not rec["sim_q"]:
+            skipped_empty += 1
             continue
         if not rec["answer"]:
+            skipped_no_answer += 1
             continue
         questions = _split_questions(rec["std_q"], rec["sim_q"])
         if not questions:
+            skipped_empty += 1
             continue
         groups.append({
             "questions": questions,
@@ -99,7 +104,13 @@ def parse_file(path: pathlib.Path) -> list[dict]:
             "version": rec["version"],
             "department": rec["department"],
         })
-    return groups
+    return {"groups": groups,
+            "stats": {"skipped_empty": skipped_empty, "skipped_no_answer": skipped_no_answer}}
+
+
+def parse_file(path: pathlib.Path) -> list[dict]:
+    """解析单个文件，返回问答组列表。每组含 questions(多问法) + 共享字段。"""
+    return parse_file_detailed(path)["groups"]
 
 
 def parse_dir(data_dir: str) -> list[dict]:

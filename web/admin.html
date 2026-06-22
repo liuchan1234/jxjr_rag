@@ -49,6 +49,7 @@
 <header>
   <h1>管理后台</h1>
   <span class="tab active" data-tab="qa">问答管理</span>
+  <span class="tab" data-tab="import">数据导入</span>
   <span class="tab" data-tab="miss">未命中清单</span>
   <a href="/">← 去聊天页</a> <a href="/logout">退出</a>
 </header>
@@ -62,6 +63,38 @@
       <button onclick="openEdit(null)">+ 新增问答</button>
     </div>
     <div id="qa-list"></div>
+  </section>
+
+  <!-- 数据导入 -->
+  <section id="import-pane" class="hidden">
+    <div class="card">
+      <div class="field">
+        <label>选择 xlsx / csv 文件（可多选，9 列格式）</label>
+        <input type="file" id="imp-files" multiple accept=".xlsx,.xlsm,.csv,.tsv">
+      </div>
+      <button onclick="doValidate()">上传并校验</button>
+      <span id="imp-hint" style="color:#9ca3af; font-size:13px; margin-left:10px;"></span>
+    </div>
+
+    <div id="imp-report" class="card hidden">
+      <h3 style="margin:0 0 10px;">校验报告</h3>
+      <div id="imp-report-body"></div>
+      <div class="field" style="margin-top:14px;">
+        <label>导入方式</label>
+        <label style="font-weight:400;display:inline-block;margin-right:18px;">
+          <input type="radio" name="imp-mode" value="append" checked> 追加（按标准问自动去重，推荐）</label>
+        <label style="font-weight:400;display:inline-block;">
+          <input type="radio" name="imp-mode" value="replace"> 全量替换（先清空整库再导入）</label>
+      </div>
+      <div class="modal-actions">
+        <button id="imp-commit" onclick="doCommit()">确认导入</button>
+      </div>
+    </div>
+
+    <div id="imp-progress" class="card hidden">
+      <h3 style="margin:0 0 10px;">导入进度</h3>
+      <div id="imp-progress-body" style="font-size:14px;"></div>
+    </div>
   </section>
 
   <!-- 未命中清单 -->
@@ -113,8 +146,10 @@ document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
   t.classList.add("active");
   const tab = t.dataset.tab;
   document.getElementById("qa-pane").classList.toggle("hidden", tab !== "qa");
+  document.getElementById("import-pane").classList.toggle("hidden", tab !== "import");
   document.getElementById("miss-pane").classList.toggle("hidden", tab !== "miss");
-  if (tab === "qa") loadQA(); else loadMisses();
+  if (tab === "qa") loadQA();
+  else if (tab === "miss") loadMisses();
 });
 
 function esc(s){ return (s||"").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
@@ -223,6 +258,74 @@ function supplement(m) {
 async function setMiss(id, status) {
   await fetch(`/api/admin/misses/${id}/status?status=${status}`, { method:"POST" });
   loadMisses();
+}
+
+// ---- 数据导入 ----
+let _uploadId = null;
+
+async function doValidate() {
+  const input = document.getElementById("imp-files");
+  if (!input.files.length) { alert("请先选择文件"); return; }
+  const hint = document.getElementById("imp-hint");
+  hint.textContent = "校验中…";
+  const fd = new FormData();
+  for (const f of input.files) fd.append("files", f);
+  const r = await fetch("/api/admin/import/validate", { method: "POST", body: fd });
+  if (!r.ok) { hint.textContent = ""; alert("校验失败：" + (await r.text())); return; }
+  const data = await r.json();
+  _uploadId = data.upload_id;
+  hint.textContent = "";
+  let rows = data.files.map(f => `
+    <div style="border-bottom:1px solid #eee;padding:6px 0;">
+      <b>${esc(f.filename)}</b>：有效 ${f.valid_groups} 组（${f.total_questions} 条问法）
+      ｜新增 ${f.new_groups} ｜与库内重复 ${f.duplicate_groups}
+      ｜跳过：无答案 ${f.skipped_no_answer} / 空行 ${f.skipped_empty}
+    </div>`).join("");
+  document.getElementById("imp-report-body").innerHTML =
+    rows + `<div style="margin-top:8px;color:#374151;">合计 <b>${data.total_groups}</b> 组、<b>${data.total_questions}</b> 条问法待处理。</div>
+    <div style="color:#9ca3af;font-size:12px;margin-top:4px;">追加模式下"与库内重复"的组会自动跳过；全量替换会先清空整库。</div>`;
+  document.getElementById("imp-report").classList.remove("hidden");
+  document.getElementById("imp-progress").classList.add("hidden");
+}
+
+async function doCommit() {
+  if (!_uploadId) { alert("请先校验"); return; }
+  const mode = document.querySelector('input[name="imp-mode"]:checked').value;
+  if (mode === "replace" && !confirm("全量替换会清空当前整个知识库再导入，确认？")) return;
+  const btn = document.getElementById("imp-commit");
+  btn.disabled = true;
+  const r = await fetch("/api/admin/import/commit", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ upload_id: _uploadId, mode })
+  });
+  if (!r.ok) { btn.disabled = false; alert("启动导入失败：" + (await r.text())); return; }
+  const { job_id } = await r.json();
+  _uploadId = null;
+  document.getElementById("imp-progress").classList.remove("hidden");
+  pollImport(job_id, btn);
+}
+
+async function pollImport(jobId, btn) {
+  const body = document.getElementById("imp-progress-body");
+  try {
+    const r = await fetch("/api/admin/import/status/" + jobId);
+    const j = await r.json();
+    if (j.state === "running") {
+      const pct = j.total ? Math.round(j.done / j.total * 100) : 0;
+      body.innerHTML = `向量化入库中… ${j.done}/${j.total}（${pct}%）`;
+      setTimeout(() => pollImport(jobId, btn), 1000);
+    } else if (j.state === "done") {
+      body.innerHTML = `✅ 导入完成：新增 ${j.inserted} 条问法${j.skipped ? "，跳过重复 " + j.skipped + " 组" : ""}。`;
+      btn.disabled = false;
+      document.getElementById("imp-report").classList.add("hidden");
+    } else {
+      body.innerHTML = `❌ 导入出错：${esc(j.error || "未知错误")}`;
+      btn.disabled = false;
+    }
+  } catch (e) {
+    body.innerHTML = "❌ 查询进度失败：" + e.message;
+    btn.disabled = false;
+  }
 }
 
 // 保存成功后，如果来自未命中补充，标记已解决

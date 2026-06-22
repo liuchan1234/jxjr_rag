@@ -1,13 +1,14 @@
 """FastAPI 入口：聊天问答（流式）+ 登录 + 管理后台 + 未命中收集 + PDF 托管。"""
 import pathlib
 
-from fastapi import FastAPI, Request, Depends, HTTPException, Form
+from fastapi import FastAPI, Request, Depends, HTTPException, Form, UploadFile, File
 from fastapi.responses import StreamingResponse, HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from . import config, auth, store, retrieval, llm
+from . import config, auth, store, retrieval, llm, importer
 from .db import init_db
 from .sources import build_sources, sse
 
@@ -178,6 +179,39 @@ def api_list_misses(status: str = "open", _=Depends(auth.require_admin)):
 def api_set_miss_status(miss_id: int, status: str = "resolved", _=Depends(auth.require_admin)):
     store.set_miss_status(miss_id, status)
     return {"ok": True}
+
+
+# ---------------- 数据导入（上传 → 校验 → 后台导入） ----------------
+
+@app.post("/api/admin/import/validate")
+async def api_import_validate(files: list[UploadFile] = File(...), _=Depends(auth.require_admin)):
+    payload = [(f.filename, await f.read()) for f in files]
+    if not payload:
+        raise HTTPException(400, "未选择文件")
+    report = await run_in_threadpool(importer.validate, payload)
+    return report
+
+
+class CommitIn(BaseModel):
+    upload_id: str
+    mode: str = "append"   # append / replace
+
+
+@app.post("/api/admin/import/commit")
+def api_import_commit(body: CommitIn, _=Depends(auth.require_admin)):
+    try:
+        job_id = importer.commit(body.upload_id, body.mode)
+    except KeyError:
+        raise HTTPException(400, "上传已过期，请重新上传校验")
+    return {"job_id": job_id}
+
+
+@app.get("/api/admin/import/status/{job_id}")
+def api_import_status(job_id: str, _=Depends(auth.require_admin)):
+    job = importer.JOBS.get(job_id)
+    if not job:
+        raise HTTPException(404, "任务不存在")
+    return job
 
 
 @app.get("/healthz")

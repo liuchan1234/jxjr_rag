@@ -69,9 +69,12 @@ uvicorn app.main:app --reload
    - 可选：`RERANK_THRESHOLD`、`VECTOR_TOPK`、`FINAL_TOPK`
    - `DATABASE_URL` 不用手填，Railway 自动给。
 4. **启动命令**已在 `Procfile` / `railway.json` 配好：`uvicorn app.main:app --host 0.0.0.0 --port $PORT`。
-5. **首次导入数据**：把 xlsx 放进 `data/`，本地连 Railway 的 `DATABASE_URL` 跑一次
-   `python -m ingest.ingest --data data --reset`（或在 Railway 上跑一次性 job）。
-   之后日常维护直接用网页管理后台增删改，无需再跑脚本。
+5. **首次导入数据**：两种方式任选——
+   - 命令行：把 xlsx 放进 `data/`，本地连 Railway 的 `DATABASE_URL` 跑
+     `python -m ingest.ingest --data data --reset`。
+   - 网页：登录管理后台 →「数据导入」标签，直接上传 xlsx/csv，先看校验报告再确认导入
+     （支持"追加"与"全量替换"，追加会按标准问自动去重）。
+   之后日常维护用管理后台增删改 / 上传补充即可，无需再碰命令行。
 
 ## 关于"点开原 PDF"
 
