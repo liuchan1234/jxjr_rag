@@ -29,6 +29,14 @@
   .meta { color:#9ca3af; font-size:12px; margin-top:8px; }
   .row-actions { margin-top:10px; display:flex; gap:8px; }
   .hidden { display:none !important; }
+  .dropzone { border:2px dashed #cbd5e1; border-radius:10px; padding:28px; text-align:center;
+    cursor:pointer; transition:all .15s; background:#fafafa; }
+  .dropzone:hover { border-color:#93c5fd; background:#f5f9ff; }
+  .dropzone.drag { border-color:#2563eb; background:#eff6ff; }
+  .filechip { display:inline-flex; align-items:center; gap:6px; background:#eef2ff; color:#3730a3;
+    border-radius:6px; padding:3px 9px; margin:4px 6px 0 0; }
+  .filechip b { font-weight:600; }
+  .filechip span.x { cursor:pointer; color:#6366f1; font-weight:700; }
   /* 编辑弹层 */
   .overlay { position:fixed; inset:0; background:rgba(0,0,0,.4); display:flex;
     align-items:center; justify-content:center; }
@@ -68,12 +76,17 @@
   <!-- 数据导入 -->
   <section id="import-pane" class="hidden">
     <div class="card">
-      <div class="field">
-        <label>选择 xlsx / csv 文件（可多选，9 列格式）</label>
-        <input type="file" id="imp-files" multiple accept=".xlsx,.xlsm,.csv,.tsv">
+      <div id="dropzone" class="dropzone">
+        <div style="font-size:15px;color:#374151;">把 xlsx / csv 文件拖到这里</div>
+        <div style="font-size:13px;color:#9ca3af;margin-top:4px;">或点击此处选择文件（可多选，9 列格式）</div>
       </div>
-      <button onclick="doValidate()">上传并校验</button>
-      <span id="imp-hint" style="color:#9ca3af; font-size:13px; margin-left:10px;"></span>
+      <input type="file" id="imp-files" multiple accept=".xlsx,.xlsm,.csv,.tsv" style="display:none;">
+      <div id="imp-filelist" style="margin-top:10px;font-size:13px;"></div>
+      <div style="margin-top:12px;">
+        <button onclick="doValidate()">上传并校验</button>
+        <button class="ghost" onclick="clearImpFiles()">清空</button>
+        <span id="imp-hint" style="color:#9ca3af; font-size:13px; margin-left:10px;"></span>
+      </div>
     </div>
 
     <div id="imp-report" class="card hidden">
@@ -273,14 +286,49 @@ async function setMiss(id, status) {
 
 // ---- 数据导入 ----
 let _uploadId = null;
+let impFiles = [];   // 已选/已拖入的文件
+
+const _ALLOWED = [".xlsx", ".xlsm", ".csv", ".tsv"];
+function _okExt(name) { return _ALLOWED.some(e => name.toLowerCase().endsWith(e)); }
+
+function addImpFiles(fileList) {
+  for (const f of fileList) {
+    if (!_okExt(f.name)) continue;
+    if (!impFiles.some(x => x.name === f.name && x.size === f.size)) impFiles.push(f);
+  }
+  renderImpFiles();
+}
+
+function removeImpFile(i) { impFiles.splice(i, 1); renderImpFiles(); }
+function clearImpFiles() { impFiles = []; renderImpFiles(); }
+
+function renderImpFiles() {
+  const box = document.getElementById("imp-filelist");
+  if (!impFiles.length) { box.innerHTML = ""; return; }
+  box.innerHTML = "已选 " + impFiles.length + " 个：" + impFiles.map((f, i) =>
+    `<span class="filechip"><b>${esc(f.name)}</b><span class="x" onclick="removeImpFile(${i})">×</span></span>`
+  ).join("");
+}
+
+// 拖拽 + 点击选择
+(function setupDropzone() {
+  const dz = document.getElementById("dropzone");
+  const input = document.getElementById("imp-files");
+  dz.onclick = () => input.click();
+  input.onchange = () => { addImpFiles(input.files); input.value = ""; };
+  ["dragenter", "dragover"].forEach(ev =>
+    dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add("drag"); }));
+  ["dragleave", "drop"].forEach(ev =>
+    dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove("drag"); }));
+  dz.addEventListener("drop", e => { if (e.dataTransfer) addImpFiles(e.dataTransfer.files); });
+})();
 
 async function doValidate() {
-  const input = document.getElementById("imp-files");
-  if (!input.files.length) { alert("请先选择文件"); return; }
+  if (!impFiles.length) { alert("请先选择或拖入文件"); return; }
   const hint = document.getElementById("imp-hint");
   hint.textContent = "校验中…";
   const fd = new FormData();
-  for (const f of input.files) fd.append("files", f);
+  for (const f of impFiles) fd.append("files", f);
   const r = await fetch("/api/admin/import/validate", { method: "POST", body: fd });
   if (!r.ok) { hint.textContent = ""; alert("校验失败：" + (await r.text())); return; }
   const data = await r.json();
