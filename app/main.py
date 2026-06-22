@@ -198,8 +198,10 @@ def api_list_misses(status: str = "open", _=Depends(auth.require_admin)):
 
 
 @app.post("/api/admin/misses/{miss_id}/status")
-def api_set_miss_status(miss_id: int, status: str = "resolved", _=Depends(auth.require_admin)):
-    store.set_miss_status(miss_id, status)
+def api_set_miss_status(miss_id: int, status: str = "resolved", resolution: str = "",
+                        group_id: int | None = None, note: str = "",
+                        _=Depends(auth.require_admin)):
+    store.set_miss_status(miss_id, status, resolution or None, group_id, note or None)
     return {"ok": True}
 
 

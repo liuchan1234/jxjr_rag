@@ -97,22 +97,48 @@ def list_misses(status: str = "open", limit: int = 200) -> list[dict]:
     with get_pool().connection() as conn:
         rows = conn.execute(
             """SELECT id, question, rewritten, top_score, status, reason, answered,
-                      count, created_at, updated_at
+                      count, created_at, updated_at,
+                      resolved_at, resolution, resolved_group_id, resolution_note
                FROM miss_log WHERE status = %s
                ORDER BY count DESC, updated_at DESC LIMIT %s""",
             (status, limit),
         ).fetchall()
     keys = ["id", "question", "rewritten", "top_score", "status", "reason",
-            "answered", "count", "created_at", "updated_at"]
-    return [dict(zip(keys, r)) for r in rows]
+            "answered", "count", "created_at", "updated_at",
+            "resolved_at", "resolution", "resolved_group_id", "resolution_note"]
+    out = []
+    for r in rows:
+        d = dict(zip(keys, r))
+        for k in ("created_at", "updated_at", "resolved_at"):
+            d[k] = d[k].isoformat() if d[k] else None
+        out.append(d)
+    return out
 
 
-def set_miss_status(miss_id: int, status: str):
+def set_miss_status(miss_id: int, status: str, resolution: str | None = None,
+                    group_id: int | None = None, note: str | None = None):
     with get_pool().connection() as conn:
-        conn.execute(
-            "UPDATE miss_log SET status = %s, updated_at = now() WHERE id = %s",
-            (status, miss_id),
-        )
+        if status == "resolved":
+            conn.execute(
+                """UPDATE miss_log SET status = 'resolved', resolved_at = now(),
+                       resolution = %s, resolved_group_id = %s, resolution_note = %s,
+                       updated_at = now()
+                   WHERE id = %s""",
+                (resolution, group_id, note, miss_id),
+            )
+        elif status == "open":
+            # 退回待处理：清掉解决痕迹
+            conn.execute(
+                """UPDATE miss_log SET status = 'open', resolved_at = NULL, resolution = NULL,
+                       resolved_group_id = NULL, resolution_note = NULL, updated_at = now()
+                   WHERE id = %s""",
+                (miss_id,),
+            )
+        else:
+            conn.execute(
+                "UPDATE miss_log SET status = %s, updated_at = now() WHERE id = %s",
+                (status, miss_id),
+            )
 
 
 # ---------------- 提问日志（命中率统计） ----------------

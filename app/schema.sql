@@ -66,6 +66,12 @@ CREATE TABLE IF NOT EXISTS miss_log (
 
 CREATE INDEX IF NOT EXISTS miss_log_status_idx ON miss_log (status);
 
+-- 解决记录：记下"怎么解决的"，供已解决视图回溯
+ALTER TABLE miss_log ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ;
+ALTER TABLE miss_log ADD COLUMN IF NOT EXISTS resolution TEXT;            -- supplement / manual
+ALTER TABLE miss_log ADD COLUMN IF NOT EXISTS resolved_group_id BIGINT;  -- 补充答案时关联的问答组
+ALTER TABLE miss_log ADD COLUMN IF NOT EXISTS resolution_note TEXT;      -- 答案快照 / 手动备注
+
 -- ============ 提问日志表（用于命中率统计） ============
 -- 每一次提问都落一条（无论命中与否），统计看板的数据来源
 CREATE TABLE IF NOT EXISTS query_log (
