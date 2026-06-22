@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>管理后台 · HR 智能问答</title>
+<style>
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    background:#f3f4f6; color:#111827; }
+  header { background:#fff; border-bottom:1px solid #e5e7eb; padding:12px 18px;
+    display:flex; align-items:center; gap:18px; }
+  header h1 { font-size:16px; margin:0; }
+  .tab { cursor:pointer; color:#6b7280; font-size:14px; padding:4px 0; border-bottom:2px solid transparent; }
+  .tab.active { color:#2563eb; border-color:#2563eb; }
+  header a { margin-left:auto; color:#6b7280; font-size:13px; text-decoration:none; }
+  main { max-width:1000px; margin:18px auto; padding:0 16px; }
+  .bar { display:flex; gap:8px; margin-bottom:14px; }
+  input, textarea, select { border:1px solid #d1d5db; border-radius:8px; padding:8px 10px;
+    font-size:14px; font-family:inherit; }
+  .bar input { flex:1; }
+  button { border:0; border-radius:8px; background:#2563eb; color:#fff; padding:8px 14px;
+    font-size:14px; cursor:pointer; }
+  button.ghost { background:#fff; color:#374151; border:1px solid #d1d5db; }
+  button.danger { background:#dc2626; }
+  .card { background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:14px; margin-bottom:12px; }
+  .q { font-weight:600; margin-bottom:6px; }
+  .a { color:#374151; font-size:14px; white-space:pre-wrap; }
+  .meta { color:#9ca3af; font-size:12px; margin-top:8px; }
+  .row-actions { margin-top:10px; display:flex; gap:8px; }
+  .hidden { display:none; }
+  /* 编辑弹层 */
+  .overlay { position:fixed; inset:0; background:rgba(0,0,0,.4); display:flex;
+    align-items:center; justify-content:center; }
+  .modal { background:#fff; border-radius:12px; padding:20px; width:680px; max-width:94vw;
+    max-height:90vh; overflow-y:auto; }
+  .modal h3 { margin:0 0 14px; }
+  .field { margin-bottom:12px; }
+  .field label { display:block; font-size:13px; color:#374151; margin-bottom:4px; }
+  .field textarea { width:100%; min-height:60px; }
+  .field input { width:100%; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .modal-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:8px; }
+  .badge { display:inline-block; background:#fee2e2; color:#991b1b; border-radius:6px;
+    padding:1px 7px; font-size:12px; margin-left:6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>管理后台</h1>
+  <span class="tab active" data-tab="qa">问答管理</span>
+  <span class="tab" data-tab="miss">未命中清单</span>
+  <a href="/">← 去聊天页</a> <a href="/logout">退出</a>
+</header>
+
+<main>
+  <!-- 问答管理 -->
+  <section id="qa-pane">
+    <div class="bar">
+      <input id="search" placeholder="搜索问题 / 答案 / 分类">
+      <button class="ghost" onclick="loadQA()">搜索</button>
+      <button onclick="openEdit(null)">+ 新增问答</button>
+    </div>
+    <div id="qa-list"></div>
+  </section>
+
+  <!-- 未命中清单 -->
+  <section id="miss-pane" class="hidden">
+    <div class="bar">
+      <select id="miss-status">
+        <option value="open">待处理</option>
+        <option value="resolved">已解决</option>
+        <option value="ignored">已忽略</option>
+      </select>
+      <button class="ghost" onclick="loadMisses()">刷新</button>
+    </div>
+    <div id="miss-list"></div>
+  </section>
+</main>
+
+<!-- 编辑/新增弹层 -->
+<div id="overlay" class="overlay hidden">
+  <div class="modal">
+    <h3 id="modal-title">新增问答</h3>
+    <input type="hidden" id="f-gid">
+    <div class="field">
+      <label>问法（每行一个，第一行为标准问，其余为相似问）</label>
+      <textarea id="f-questions" placeholder="一般淘汰的具体条件有哪些？&#10;哪些行为会导致一般淘汰？"></textarea>
+    </div>
+    <div class="field">
+      <label>标准答</label>
+      <textarea id="f-answer" style="min-height:120px;"></textarea>
+    </div>
+    <div class="grid2">
+      <div class="field"><label>知识分类</label><input id="f-category"></div>
+      <div class="field"><label>知识标签（; 分隔）</label><input id="f-tags"></div>
+      <div class="field"><label>适用权限</label><input id="f-permission" value="公开"></div>
+      <div class="field"><label>责任部门</label><input id="f-department"></div>
+      <div class="field"><label>来源文档</label><input id="f-source"></div>
+      <div class="field"><label>版本号</label><input id="f-version"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="ghost" onclick="closeEdit()">取消</button>
+      <button onclick="saveQA()">保存（自动重新向量化）</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ---- tab 切换 ----
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
+  t.classList.add("active");
+  const tab = t.dataset.tab;
+  document.getElementById("qa-pane").classList.toggle("hidden", tab !== "qa");
+  document.getElementById("miss-pane").classList.toggle("hidden", tab !== "miss");
+  if (tab === "qa") loadQA(); else loadMisses();
+});
+
+function esc(s){ return (s||"").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+
+// ---- 问答列表 ----
+async function loadQA() {
+  const s = document.getElementById("search").value.trim();
+  const r = await fetch("/api/admin/qa?search=" + encodeURIComponent(s));
+  const data = await r.json();
+  const box = document.getElementById("qa-list");
+  box.innerHTML = "";
+  if (!data.items.length) { box.innerHTML = "<p style='color:#9ca3af'>暂无数据</p>"; return; }
+  data.items.forEach(g => {
+    const div = document.createElement("div");
+    div.className = "card";
+    const qs = (g.questions || []).map(esc).join(" ／ ");
+    div.innerHTML = `<div class="q">${esc(g.questions[0]||"")}</div>
+      <div class="a">${esc(g.answer)}</div>
+      <div class="meta">分类：${esc(g.category)||"-"}｜标签：${esc(g.tags)||"-"}｜权限：${esc(g.permission)||"-"}
+        ｜来源：${esc(g.source_doc)||"-"}｜版本：${esc(g.version)||"-"}｜部门：${esc(g.department)||"-"}<br>
+        全部问法：${qs}</div>
+      <div class="row-actions">
+        <button class="ghost" onclick='editGroup(${JSON.stringify(g)})'>编辑</button>
+        <button class="danger" onclick="delGroup(${g.group_id})">删除</button>
+      </div>`;
+    box.appendChild(div);
+  });
+}
+
+function openEdit(g) {
+  document.getElementById("modal-title").textContent = g ? "编辑问答" : "新增问答";
+  document.getElementById("f-gid").value = g ? g.group_id : "";
+  document.getElementById("f-questions").value = g ? (g.questions||[]).join("\n") : "";
+  document.getElementById("f-answer").value = g ? g.answer||"" : "";
+  document.getElementById("f-category").value = g ? g.category||"" : "";
+  document.getElementById("f-tags").value = g ? g.tags||"" : "";
+  document.getElementById("f-permission").value = g ? (g.permission||"公开") : "公开";
+  document.getElementById("f-department").value = g ? g.department||"" : "";
+  document.getElementById("f-source").value = g ? g.source_doc||"" : "";
+  document.getElementById("f-version").value = g ? g.version||"" : "";
+  document.getElementById("overlay").classList.remove("hidden");
+}
+function editGroup(g){ openEdit(g); }
+function closeEdit(){ document.getElementById("overlay").classList.add("hidden"); }
+
+async function saveQA() {
+  const gid = document.getElementById("f-gid").value;
+  const questions = document.getElementById("f-questions").value.split("\n")
+    .map(s => s.trim()).filter(Boolean);
+  if (!questions.length) { alert("至少填写一个问法"); return; }
+  const body = {
+    questions,
+    answer: document.getElementById("f-answer").value,
+    category: document.getElementById("f-category").value,
+    tags: document.getElementById("f-tags").value,
+    permission: document.getElementById("f-permission").value || "公开",
+    department: document.getElementById("f-department").value,
+    source_doc: document.getElementById("f-source").value,
+    version: document.getElementById("f-version").value,
+  };
+  const url = gid ? "/api/admin/qa/" + gid : "/api/admin/qa";
+  const method = gid ? "PUT" : "POST";
+  const r = await fetch(url, { method, headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
+  if (!r.ok) { alert("保存失败：" + (await r.text())); return; }
+  closeEdit(); loadQA();
+}
+
+async function delGroup(gid) {
+  if (!confirm("确认删除这组问答？")) return;
+  await fetch("/api/admin/qa/" + gid, { method:"DELETE" });
+  loadQA();
+}
+
+// ---- 未命中清单 ----
+async function loadMisses() {
+  const st = document.getElementById("miss-status").value;
+  const r = await fetch("/api/admin/misses?status=" + st);
+  const data = await r.json();
+  const box = document.getElementById("miss-list");
+  box.innerHTML = "";
+  if (!data.items.length) { box.innerHTML = "<p style='color:#9ca3af'>暂无记录</p>"; return; }
+  data.items.forEach(m => {
+    const reason = m.reason === "downvote" ? "用户点踩" : "未命中";
+    const div = document.createElement("div");
+    div.className = "card";
+    div.innerHTML = `<div class="q">${esc(m.question)}<span class="badge">被问 ${m.count} 次</span></div>
+      <div class="meta">类型：${reason}｜最高分：${(m.top_score||0).toFixed(3)}｜改写：${esc(m.rewritten)||"-"}</div>
+      ${m.answered ? `<div class="meta">当时回答：${esc(m.answered)}</div>` : ""}
+      <div class="row-actions">
+        <button onclick='supplement(${JSON.stringify(m)})'>补充答案</button>
+        <button class="ghost" onclick="setMiss(${m.id},'resolved')">标记已解决</button>
+        <button class="ghost" onclick="setMiss(${m.id},'ignored')">忽略</button>
+      </div>`;
+    box.appendChild(div);
+  });
+}
+
+function supplement(m) {
+  openEdit(null);
+  document.getElementById("f-questions").value = (m.rewritten || m.question);
+  document.getElementById("modal-title").textContent = "补充答案（来自未命中）";
+  // 保存后顺手把该未命中标记为已解决
+  document.getElementById("overlay").dataset.missId = m.id;
+}
+
+async function setMiss(id, status) {
+  await fetch(`/api/admin/misses/${id}/status?status=${status}`, { method:"POST" });
+  loadMisses();
+}
+
+// 保存成功后，如果来自未命中补充，标记已解决
+const _saveQA = saveQA;
+saveQA = async function() {
+  const missId = document.getElementById("overlay").dataset.missId;
+  await _saveQA();
+  if (missId && document.getElementById("overlay").classList.contains("hidden")) {
+    await fetch(`/api/admin/misses/${missId}/status?status=resolved`, { method:"POST" });
+    document.getElementById("overlay").dataset.missId = "";
+  }
+};
+
+loadQA();
+</script>
+</body>
+</html>

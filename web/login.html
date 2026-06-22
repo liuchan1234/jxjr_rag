@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 · HR 智能问答</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background:#f3f4f6; display:flex; align-items:center; justify-content:center; height:100vh; }
+  .card { background:#fff; padding:36px 32px; border-radius:14px; box-shadow:0 8px 30px rgba(0,0,0,.08);
+    width:340px; }
+  h1 { font-size:20px; margin:0 0 4px; color:#111827; }
+  p { color:#6b7280; font-size:13px; margin:0 0 22px; }
+  input { width:100%; padding:11px 12px; border:1px solid #d1d5db; border-radius:8px; font-size:15px; }
+  button { width:100%; margin-top:14px; padding:11px; border:0; border-radius:8px; background:#2563eb;
+    color:#fff; font-size:15px; cursor:pointer; }
+  button:hover { background:#1d4ed8; }
+  .err { color:#dc2626; font-size:13px; margin-top:12px; display:none; }
+</style>
+</head>
+<body>
+  <form class="card" method="post" action="/login">
+    <h1>HR 智能问答</h1>
+    <p>请输入访问口令</p>
+    <input type="password" name="password" placeholder="口令" autofocus required>
+    <button type="submit">登录</button>
+    <div class="err" id="err">口令错误，请重试</div>
+  </form>
+  <script>
+    if (new URLSearchParams(location.search).get("error")) {
+      document.getElementById("err").style.display = "block";
+    }
+  </script>
+</body>
+</html>

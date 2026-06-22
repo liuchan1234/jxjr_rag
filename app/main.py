@@ -1,0 +1,185 @@
+"""FastAPI 入口：聊天问答（流式）+ 登录 + 管理后台 + 未命中收集 + PDF 托管。"""
+import pathlib
+
+from fastapi import FastAPI, Request, Depends, HTTPException, Form
+from fastapi.responses import StreamingResponse, HTMLResponse, RedirectResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.sessions import SessionMiddleware
+from pydantic import BaseModel
+
+from . import config, auth, store, retrieval, llm
+from .db import init_db
+from .sources import build_sources, sse
+
+BASE = pathlib.Path(__file__).parent
+WEB = BASE.parent / "web"
+
+app = FastAPI(title="HR 智能问答")
+app.add_middleware(SessionMiddleware, secret_key=config.SESSION_SECRET, max_age=7 * 24 * 3600)
+
+# 源 PDF 静态托管（目录不存在时跳过挂载，避免启动报错）
+_pdf_dir = pathlib.Path(config.PDF_DIR)
+if _pdf_dir.is_dir():
+    app.mount("/docs", StaticFiles(directory=str(_pdf_dir)), name="docs")
+
+
+@app.on_event("startup")
+def _startup():
+    init_db()
+
+
+def _html(name: str) -> str:
+    return (WEB / name).read_text(encoding="utf-8")
+
+
+# ---------------- 登录 ----------------
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page():
+    return _html("login.html")
+
+
+@app.post("/login")
+def login(request: Request, password: str = Form(...)):
+    role = auth.check_password(password)
+    if not role:
+        return RedirectResponse(url="/login?error=1", status_code=302)
+    request.session["role"] = role
+    dest = "/admin" if role == "admin" else "/"
+    return RedirectResponse(url=dest, status_code=302)
+
+
+@app.get("/logout")
+def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse(url="/login", status_code=302)
+
+
+# ---------------- 聊天页 ----------------
+
+@app.get("/", response_class=HTMLResponse)
+def chat_page(request: Request):
+    if auth.current_role(request) not in ("user", "admin"):
+        return auth.redirect_login()
+    return HTMLResponse(_html("chat.html"))
+
+
+class ChatIn(BaseModel):
+    question: str
+    history: list[dict] = []
+
+
+@app.post("/chat")
+def chat(request: Request, body: ChatIn, _=Depends(auth.require_user)):
+    question = (body.question or "").strip()
+    if not question:
+        raise HTTPException(400, "问题不能为空")
+    history = body.history or []
+
+    def event_stream():
+        # ① 改写 + 抽关键词
+        pre = llm.rewrite_and_extract(history, question)
+        standalone, keywords = pre["standalone"], pre["keywords"]
+        # ② 向量 + ILIKE 并行 → 合并 → 重排 → 阈值兜底
+        result = retrieval.retrieve(standalone, keywords)
+
+        if not result["answerable"]:
+            msg = "抱歉，这个问题我暂时没有找到明确的制度规定，建议直接咨询人力资源部。"
+            store.log_miss(question, standalone, result["top_score"], "miss", msg)
+            yield sse({"type": "refused", "text": msg, "top_score": result["top_score"]})
+            yield sse({"type": "done", "answerable": False})
+            return
+
+        # ③ 流式生成（基于命中的标准答，禁编造）
+        for piece in llm.generate_answer_stream(standalone, result["items"]):
+            yield sse({"type": "token", "text": piece})
+        # ④ 来源文档
+        yield sse({"type": "sources", "items": build_sources(result["items"])})
+        yield sse({"type": "done", "answerable": True,
+                   "top_score": result["top_score"], "rewritten": standalone})
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+class FeedbackIn(BaseModel):
+    question: str
+    rewritten: str = ""
+    answered: str = ""
+    vote: str  # up / down
+
+
+@app.post("/feedback")
+def feedback(body: FeedbackIn, _=Depends(auth.require_user)):
+    if body.vote == "down":
+        store.log_miss(body.question, body.rewritten or body.question, 0.0,
+                       "downvote", body.answered)
+    return {"ok": True}
+
+
+# ---------------- 管理后台 ----------------
+
+@app.get("/admin", response_class=HTMLResponse)
+def admin_page(request: Request):
+    if auth.current_role(request) != "admin":
+        return auth.redirect_login()
+    return HTMLResponse(_html("admin.html"))
+
+
+class GroupIn(BaseModel):
+    questions: list[str]
+    answer: str
+    category: str = ""
+    tags: str = ""
+    permission: str = "公开"
+    source_doc: str = ""
+    version: str = ""
+    department: str = ""
+
+
+@app.get("/api/admin/qa")
+def api_list_qa(search: str = "", _=Depends(auth.require_admin)):
+    return {"items": store.list_groups(search)}
+
+
+@app.post("/api/admin/qa")
+def api_create_qa(body: GroupIn, _=Depends(auth.require_admin)):
+    try:
+        gid = store.create_group(body.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"group_id": gid}
+
+
+@app.put("/api/admin/qa/{group_id}")
+def api_update_qa(group_id: int, body: GroupIn, _=Depends(auth.require_admin)):
+    try:
+        store.update_group(group_id, body.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.delete("/api/admin/qa/{group_id}")
+def api_delete_qa(group_id: int, _=Depends(auth.require_admin)):
+    store.delete_group(group_id)
+    return {"ok": True}
+
+
+@app.get("/api/admin/misses")
+def api_list_misses(status: str = "open", _=Depends(auth.require_admin)):
+    return {"items": store.list_misses(status)}
+
+
+@app.post("/api/admin/misses/{miss_id}/status")
+def api_set_miss_status(miss_id: int, status: str = "resolved", _=Depends(auth.require_admin)):
+    store.set_miss_status(miss_id, status)
+    return {"ok": True}
+
+
+@app.get("/healthz")
+def healthz():
+    return JSONResponse({"status": "ok"})

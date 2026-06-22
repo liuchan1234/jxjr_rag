@@ -1,0 +1,91 @@
+# HR 智能问答知识库（RAG）
+
+基于你整理好的问答对数据，做成网页对话式的 HR 制度问答系统，部署在 Railway。
+
+## 技术栈
+
+- **后端**：FastAPI（单服务，不用 LangChain）
+- **数据库**：Postgres + pgvector（向量 + 结构化字段一库搞定）
+- **Embedding**：bge-m3，走 SiliconFlow API（1024 维）
+- **重排**：bge-reranker-v2-m3，走 SiliconFlow API
+- **生成**：DeepSeek V3，走你自己的中转站（OpenAI 兼容）
+- **前端**：原生 HTML/JS（聊天页 + 管理后台）
+
+## 检索与回答流程
+
+```
+用户提问
+  └─ ① DeepSeek 改写成独立问题 + 抽取关键词
+  └─ ② 并行检索：向量召回 top20  ＋  ILIKE 关键词字面匹配
+  └─ ③ 合并去重 → bge-reranker 重排 → 取 top5 组
+  └─ ④ 阈值判断：最高分 < RERANK_THRESHOLD → 兜底拒答 + 记入未命中清单
+  └─ ⑤ 命中则 DeepSeek 基于标准答流式生成（禁编造）+ 附来源文档
+```
+
+## 目录结构
+
+```
+app/
+  config.py       环境变量
+  db.py           连接池 + 建表
+  schema.sql      表结构（qa_items / miss_log）
+  embeddings.py   bge-m3
+  rerank.py       bge-reranker-v2-m3
+  llm.py          DeepSeek 改写 + 流式生成
+  retrieval.py    检索编排（向量+ILIKE+重排+兜底）
+  store.py        管理后台 CRUD + 未命中记录
+  sources.py      来源文档整理
+  auth.py         两级口令登录
+  main.py         FastAPI 入口
+ingest/
+  clean.py        清洗（GBK转码、多行字段、相似问拆条）
+  ingest.py       向量化入库
+web/
+  login.html  chat.html  admin.html
+data/             放源 xlsx/csv
+docs/             放源 PDF（供"点开原文"，可后补）
+```
+
+## 本地运行
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env          # 填好各项密钥
+python -m ingest.ingest --data data --reset   # 首次导入数据
+uvicorn app.main:app --reload
+```
+
+打开 http://localhost:8000 ，用 `USER_PASSWORD` 登录聊天页；
+管理后台 http://localhost:8000/admin ，用 `ADMIN_PASSWORD` 登录。
+
+## 部署到 Railway
+
+1. **建项目**：Railway 新建 Project，从本仓库 Deploy（或 `railway up`）。
+2. **加数据库**：在 Project 里 `+ New → Database → PostgreSQL`。Railway 会自动注入 `DATABASE_URL`，应用启动时会自动建表并启用 pgvector 扩展。
+3. **配环境变量**（Service → Variables，照 `.env.example`）：
+   - `SILICONFLOW_API_KEY`、`SILICONFLOW_BASE_URL`
+   - `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`（你的中转站）、`DEEPSEEK_MODEL`
+   - `USER_PASSWORD`、`ADMIN_PASSWORD`、`SESSION_SECRET`（设一段长随机串）
+   - 可选：`RERANK_THRESHOLD`、`VECTOR_TOPK`、`FINAL_TOPK`
+   - `DATABASE_URL` 不用手填，Railway 自动给。
+4. **启动命令**已在 `Procfile` / `railway.json` 配好：`uvicorn app.main:app --host 0.0.0.0 --port $PORT`。
+5. **首次导入数据**：把 xlsx 放进 `data/`，本地连 Railway 的 `DATABASE_URL` 跑一次
+   `python -m ingest.ingest --data data --reset`（或在 Railway 上跑一次性 job）。
+   之后日常维护直接用网页管理后台增删改，无需再跑脚本。
+
+## 关于"点开原 PDF"
+
+聊天页的来源文档默认只显示文件名。若要可点击打开原文，把对应 PDF 放进 `docs/` 目录
+（文件名需与数据里"来源文档"字段一致），系统检测到同名文件就会自动给出链接。
+Railway 上需要给该目录挂一个持久卷（Volume），否则重新部署会丢文件。
+
+## 可调参数
+
+- `RERANK_THRESHOLD`（默认 0.35）：兜底拒答的灵敏度。上线后看实际效果调：
+  误拒太多就调低，答错（不该答却答了）太多就调高。
+
+## 注意事项
+
+- 建库与查询必须用同一个 embedding 模型（bge-m3），不可中途更换，否则向量空间不一致。
+- 向量维度固定 1024（bge-m3）；若换模型，需同步改 `schema.sql` 里的 `vector(1024)`。
+- pgvector 的 HNSW 索引需要较新版本（Railway 官方 Postgres 已支持）。

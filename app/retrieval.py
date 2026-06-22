@@ -1,0 +1,71 @@
+"""检索编排：向量召回 + ILIKE 并行 → 合并去重 → 重排 → 阈值兜底。"""
+from . import config, embeddings, rerank
+from .db import get_pool, vec_literal
+
+_COLS = "id, group_id, question, is_primary, answer, category, tags, permission, source_doc, version, department"
+
+
+def _row_to_dict(row) -> dict:
+    keys = ["id", "group_id", "question", "is_primary", "answer", "category",
+            "tags", "permission", "source_doc", "version", "department"]
+    return dict(zip(keys, row))
+
+
+def _vector_search(query_vec, topk: int) -> list[dict]:
+    sql = f"SELECT {_COLS} FROM qa_items ORDER BY embedding <=> %s::vector LIMIT %s"
+    with get_pool().connection() as conn:
+        rows = conn.execute(sql, (vec_literal(query_vec), topk)).fetchall()
+    return [_row_to_dict(r) for r in rows]
+
+
+def _keyword_search(keywords: list[str], limit: int = 20) -> list[dict]:
+    """对每个关键词在 question / tags 上做 ILIKE 字面匹配，专治精确术语。"""
+    if not keywords:
+        return []
+    clauses, params = [], []
+    for kw in keywords:
+        clauses.append("(question ILIKE %s OR tags ILIKE %s)")
+        params.extend([f"%{kw}%", f"%{kw}%"])
+    where = " OR ".join(clauses)
+    sql = f"SELECT {_COLS} FROM qa_items WHERE {where} LIMIT %s"
+    params.append(limit)
+    with get_pool().connection() as conn:
+        rows = conn.execute(sql, params).fetchall()
+    return [_row_to_dict(r) for r in rows]
+
+
+def retrieve(standalone_question: str, keywords: list[str]) -> dict:
+    """返回 {"items": [...去重后的top组...], "top_score": float, "answerable": bool}。"""
+    query_vec = embeddings.embed_one(standalone_question)
+
+    # 两路并行（顺序执行即可，量小开销忽略）
+    vec_hits = _vector_search(query_vec, config.VECTOR_TOPK)
+    kw_hits = _keyword_search(keywords)
+
+    # 按 id 合并去重
+    pool: dict[int, dict] = {}
+    for it in vec_hits + kw_hits:
+        pool[it["id"]] = it
+    candidates = list(pool.values())
+    if not candidates:
+        return {"items": [], "top_score": 0.0, "answerable": False}
+
+    # 重排：用问法文本与查询逐对打分
+    scores = rerank.rerank(standalone_question, [c["question"] for c in candidates])
+    for idx, score in scores:
+        candidates[idx]["_score"] = score
+    candidates.sort(key=lambda c: c.get("_score", 0.0), reverse=True)
+
+    # 按 group_id 去重，保留每组最高分，取 FINAL_TOPK 组
+    seen, final = set(), []
+    for c in candidates:
+        if c["group_id"] in seen:
+            continue
+        seen.add(c["group_id"])
+        final.append(c)
+        if len(final) >= config.FINAL_TOPK:
+            break
+
+    top_score = final[0].get("_score", 0.0) if final else 0.0
+    answerable = top_score >= config.RERANK_THRESHOLD
+    return {"items": final, "top_score": top_score, "answerable": answerable}
