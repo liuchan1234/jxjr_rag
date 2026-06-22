@@ -187,7 +187,7 @@
   <!-- 未命中清单 -->
   <section id="miss-pane" class="hidden">
     <div class="bar">
-      <select id="miss-status">
+      <select id="miss-status" onchange="loadMisses()">
         <option value="open">待处理</option>
         <option value="resolved">已解决</option>
         <option value="ignored">已忽略</option>
