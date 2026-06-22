@@ -112,9 +112,13 @@
 </main>
 
 <!-- 编辑/新增弹层 -->
-<div id="overlay" class="overlay hidden">
+<div id="overlay" class="overlay hidden" onclick="if(event.target===this) closeEdit()">
   <div class="modal">
-    <h3 id="modal-title">新增问答</h3>
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <h3 id="modal-title" style="margin:0;">新增问答</h3>
+      <span onclick="closeEdit()" style="cursor:pointer;font-size:20px;color:#9ca3af;line-height:1;">✕</span>
+    </div>
+    <div style="height:14px;"></div>
     <input type="hidden" id="f-gid">
     <div class="field">
       <label>问法（每行一个，第一行为标准问，其余为相似问）</label>
@@ -338,6 +342,9 @@ saveQA = async function() {
     document.getElementById("overlay").dataset.missId = "";
   }
 };
+
+// ESC 关闭弹窗
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeEdit(); });
 
 loadQA();
 </script>
