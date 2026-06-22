@@ -218,7 +218,14 @@ async function saveQA() {
   const method = gid ? "PUT" : "POST";
   const r = await fetch(url, { method, headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
   if (!r.ok) { alert("保存失败：" + (await r.text())); return; }
-  closeEdit(); loadQA();
+  // 若是从「未命中清单」点"补充答案"过来的，保存后顺手标记已解决
+  const missId = document.getElementById("overlay").dataset.missId;
+  closeEdit();
+  loadQA();
+  if (missId) {
+    await fetch(`/api/admin/misses/${missId}/status?status=resolved`, { method: "POST" });
+    document.getElementById("overlay").dataset.missId = "";
+  }
 }
 
 async function delGroup(gid) {
@@ -331,17 +338,6 @@ async function pollImport(jobId, btn) {
     btn.disabled = false;
   }
 }
-
-// 保存成功后，如果来自未命中补充，标记已解决
-const _saveQA = saveQA;
-saveQA = async function() {
-  const missId = document.getElementById("overlay").dataset.missId;
-  await _saveQA();
-  if (missId && document.getElementById("overlay").classList.contains("hidden")) {
-    await fetch(`/api/admin/misses/${missId}/status?status=resolved`, { method:"POST" });
-    document.getElementById("overlay").dataset.missId = "";
-  }
-};
 
 // ESC 关闭弹窗
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeEdit(); });

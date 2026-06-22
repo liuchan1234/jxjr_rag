@@ -33,6 +33,13 @@ def _html(name: str) -> str:
     return (WEB / name).read_text(encoding="utf-8")
 
 
+_NO_CACHE = {"Cache-Control": "no-store, max-age=0"}
+
+
+def _page(name: str) -> HTMLResponse:
+    return HTMLResponse(_html(name), headers=_NO_CACHE)
+
+
 # ---------------- 登录 ----------------
 
 @app.get("/login", response_class=HTMLResponse)
@@ -62,7 +69,7 @@ def logout(request: Request):
 def chat_page(request: Request):
     if auth.current_role(request) not in ("user", "admin"):
         return auth.redirect_login()
-    return HTMLResponse(_html("chat.html"))
+    return _page("chat.html")
 
 
 class ChatIn(BaseModel):
@@ -127,7 +134,7 @@ def feedback(body: FeedbackIn, _=Depends(auth.require_user)):
 def admin_page(request: Request):
     if auth.current_role(request) != "admin":
         return auth.redirect_login()
-    return HTMLResponse(_html("admin.html"))
+    return _page("admin.html")
 
 
 class GroupIn(BaseModel):
