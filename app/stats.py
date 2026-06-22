@@ -53,6 +53,43 @@ def dashboard(days: int = 30) -> dict:
             ORDER BY c DESC LIMIT 10
             """, params).fetchall()
 
+        # 热门问题榜（最常被问，含已答+未答）Top10
+        top_questions = conn.execute(
+            f"""
+            SELECT coalesce(rewritten, question) AS q,
+                   count(*) AS c,
+                   round(count(*) FILTER (WHERE answerable)::numeric / count(*) * 100)::int AS hit,
+                   count(*) FILTER (WHERE vote = 'up')   AS up,
+                   count(*) FILTER (WHERE vote = 'down') AS down
+            FROM query_log {where}
+            GROUP BY coalesce(rewritten, question)
+            ORDER BY c DESC LIMIT 10
+            """, params).fetchall()
+
+        # 最差评回答榜（已答但被点踩最多）Top10
+        worst_answers = conn.execute(
+            f"""
+            SELECT coalesce(rewritten, question) AS q,
+                   count(*) FILTER (WHERE vote = 'down') AS down,
+                   count(*) AS asked,
+                   round(avg(top_score)::numeric, 3) AS avg_score
+            FROM query_log {where} {'AND' if where else 'WHERE'} answerable
+            GROUP BY coalesce(rewritten, question)
+            HAVING count(*) FILTER (WHERE vote = 'down') > 0
+            ORDER BY down DESC, avg_score ASC LIMIT 10
+            """, params).fetchall()
+
+        # 热门分类榜（被问最多的分类）Top10
+        top_categories = conn.execute(
+            f"""
+            SELECT coalesce(nullif(category, ''), '未分类') AS cat,
+                   count(*) AS c,
+                   round(count(*) FILTER (WHERE answerable)::numeric / count(*) * 100)::int AS hit
+            FROM query_log {where}
+            GROUP BY coalesce(nullif(category, ''), '未分类')
+            ORDER BY c DESC LIMIT 10
+            """, params).fetchall()
+
     total, answered, refused, up, down = summary
     hit_rate = round(answered / total * 100, 1) if total else 0.0
     satisfaction = round(up / (up + down) * 100, 1) if (up + down) else None
@@ -66,6 +103,18 @@ def dashboard(days: int = 30) -> dict:
         "trend": [{"date": d, "total": t, "answered": a} for d, t, a in trend],
         "top_misses": [{"question": q, "count": c} for q, c in top_misses],
         "by_category": [{"category": cat, "count": c} for cat, c in by_category],
+        "top_questions": [
+            {"question": q, "count": c, "hit": int(hit), "up": up, "down": down}
+            for q, c, hit, up, down in top_questions
+        ],
+        "worst_answers": [
+            {"question": q, "down": down, "asked": asked,
+             "avg_score": float(avg) if avg is not None else None}
+            for q, down, asked, avg in worst_answers
+        ],
+        "top_categories": [
+            {"category": cat, "count": c, "hit": int(hit)} for cat, c, hit in top_categories
+        ],
     }
 
 

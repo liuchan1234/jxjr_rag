@@ -47,6 +47,14 @@
   .chartcard { background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:14px; }
   .chartcard h4 { margin:0 0 10px; font-size:14px; color:#374151; }
   @media (max-width:760px){ .kpis{grid-template-columns:repeat(2,1fr)} .charts{grid-template-columns:1fr} }
+  .rank { width:100%; border-collapse:collapse; font-size:13px; }
+  .rank th, .rank td { text-align:left; padding:6px 8px; border-bottom:1px solid #f0f0f0; }
+  .rank th { color:#9ca3af; font-weight:500; }
+  .rank td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .rank .idx { color:#9ca3af; width:24px; }
+  .pill { display:inline-block; border-radius:10px; padding:1px 7px; font-size:12px; }
+  .pill.g { background:#dcfce7; color:#166534; } .pill.r { background:#fee2e2; color:#991b1b; }
+  .pill.y { background:#fef9c3; color:#854d0e; }
   /* 编辑弹层 */
   .overlay { position:fixed; inset:0; background:rgba(0,0,0,.4); display:flex;
     align-items:center; justify-content:center; }
@@ -146,6 +154,12 @@
         <div style="position:relative;height:280px;"><canvas id="chart-miss"></canvas></div></div>
       <div class="chartcard"><h4>分类拒答分布 Top10</h4>
         <div style="position:relative;height:280px;"><canvas id="chart-cat"></canvas></div></div>
+    </div>
+
+    <div class="charts" style="margin-top:12px;">
+      <div class="chartcard"><h4>🔥 热门问题榜</h4><div id="rank-questions"></div></div>
+      <div class="chartcard"><h4>📂 热门分类榜</h4><div id="rank-categories"></div></div>
+      <div class="chartcard" style="grid-column:1/-1;"><h4>👎 最差评回答榜</h4><div id="rank-worst"></div></div>
     </div>
   </section>
 
@@ -494,6 +508,41 @@ async function loadStats() {
     options: { indexAxis: "y", responsive: true, maintainAspectRatio: false,
       plugins: { legend: { display: false } } }
   });
+
+  // ---- 排行榜（表格）----
+  function hitPill(h) {
+    const cls = h >= 80 ? "g" : (h < 60 ? "r" : "y");
+    return `<span class="pill ${cls}">${h}%</span>`;
+  }
+
+  // 热门问题榜
+  document.getElementById("rank-questions").innerHTML = d.top_questions.length ? `
+    <table class="rank"><thead><tr><th class="idx">#</th><th>问题</th>
+      <th class="num">次数</th><th class="num">命中率</th><th class="num">👍/👎</th></tr></thead><tbody>
+    ${d.top_questions.map((x, i) => `<tr>
+      <td class="idx">${i + 1}</td><td>${esc(x.question)}</td>
+      <td class="num">${x.count}</td><td class="num">${hitPill(x.hit)}</td>
+      <td class="num">${x.up}/${x.down}</td></tr>`).join("")}
+    </tbody></table>` : "<p style='color:#9ca3af'>暂无数据</p>";
+
+  // 热门分类榜
+  document.getElementById("rank-categories").innerHTML = d.top_categories.length ? `
+    <table class="rank"><thead><tr><th class="idx">#</th><th>分类</th>
+      <th class="num">提问数</th><th class="num">命中率</th></tr></thead><tbody>
+    ${d.top_categories.map((x, i) => `<tr>
+      <td class="idx">${i + 1}</td><td>${esc(x.category)}</td>
+      <td class="num">${x.count}</td><td class="num">${hitPill(x.hit)}</td></tr>`).join("")}
+    </tbody></table>` : "<p style='color:#9ca3af'>暂无数据</p>";
+
+  // 最差评回答榜
+  document.getElementById("rank-worst").innerHTML = d.worst_answers.length ? `
+    <table class="rank"><thead><tr><th class="idx">#</th><th>问题</th>
+      <th class="num">👎 次数</th><th class="num">被问</th><th class="num">平均分</th></tr></thead><tbody>
+    ${d.worst_answers.map((x, i) => `<tr>
+      <td class="idx">${i + 1}</td><td>${esc(x.question)}</td>
+      <td class="num">${x.down}</td><td class="num">${x.asked}</td>
+      <td class="num">${x.avg_score == null ? "—" : x.avg_score}</td></tr>`).join("")}
+    </tbody></table>` : "<p style='color:#9ca3af'>暂无差评 👍</p>";
 }
 
 async function purgeLogs() {
