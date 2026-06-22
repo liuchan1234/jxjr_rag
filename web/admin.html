@@ -335,16 +335,18 @@ async function loadMisses() {
   if (!data.items.length) { box.innerHTML = "<p style='color:#9ca3af'>暂无记录</p>"; return; }
   data.items.forEach(m => {
     const reason = m.reason === "downvote" ? "用户点踩" : "未命中";
+    const actions = st === "open"
+      ? `<button onclick='supplement(${JSON.stringify(m)})'>补充答案</button>
+         <button class="ghost" onclick="setMiss(${m.id},'resolved')">标记已解决</button>
+         <button class="ghost" onclick="setMiss(${m.id},'ignored')">忽略</button>`
+      : `<button onclick='supplement(${JSON.stringify(m)})'>补充答案</button>
+         <button class="ghost" onclick="setMiss(${m.id},'open')">恢复待处理</button>`;
     const div = document.createElement("div");
     div.className = "card";
     div.innerHTML = `<div class="q">${esc(m.question)}<span class="badge">被问 ${m.count} 次</span></div>
       <div class="meta">类型：${reason}｜最高分：${(m.top_score||0).toFixed(3)}｜改写：${esc(m.rewritten)||"-"}</div>
       ${m.answered ? `<div class="meta">当时回答：${esc(m.answered)}</div>` : ""}
-      <div class="row-actions">
-        <button onclick='supplement(${JSON.stringify(m)})'>补充答案</button>
-        <button class="ghost" onclick="setMiss(${m.id},'resolved')">标记已解决</button>
-        <button class="ghost" onclick="setMiss(${m.id},'ignored')">忽略</button>
-      </div>`;
+      <div class="row-actions">${actions}</div>`;
     box.appendChild(div);
   });
 }
