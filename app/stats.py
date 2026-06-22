@@ -1,0 +1,79 @@
+"""命中率统计聚合：所有数字都来自 query_log 表。"""
+from .db import get_pool
+
+
+def _where(days: int):
+    """days<=0 表示全部；否则限定最近 N 天。"""
+    if days and days > 0:
+        return "WHERE created_at >= now() - make_interval(days => %s)", [days]
+    return "", []
+
+
+def dashboard(days: int = 30) -> dict:
+    where, params = _where(days)
+    with get_pool().connection() as conn:
+        # 核心指标
+        summary = conn.execute(
+            f"""
+            SELECT
+              count(*)                                    AS total,
+              count(*) FILTER (WHERE answerable)          AS answered,
+              count(*) FILTER (WHERE NOT answerable)      AS refused,
+              count(*) FILTER (WHERE vote = 'up')         AS up,
+              count(*) FILTER (WHERE vote = 'down')       AS down
+            FROM query_log {where}
+            """, params).fetchone()
+
+        # 按天趋势
+        trend = conn.execute(
+            f"""
+            SELECT to_char(date_trunc('day', created_at), 'MM-DD') AS d,
+                   count(*) AS total,
+                   count(*) FILTER (WHERE answerable) AS answered
+            FROM query_log {where}
+            GROUP BY date_trunc('day', created_at)
+            ORDER BY date_trunc('day', created_at)
+            """, params).fetchall()
+
+        # 高频未命中 Top10
+        top_misses = conn.execute(
+            f"""
+            SELECT coalesce(rewritten, question) AS q, count(*) AS c
+            FROM query_log {where} {'AND' if where else 'WHERE'} NOT answerable
+            GROUP BY coalesce(rewritten, question)
+            ORDER BY c DESC LIMIT 10
+            """, params).fetchall()
+
+        # 分类拒答分布 Top10
+        by_category = conn.execute(
+            f"""
+            SELECT coalesce(nullif(category, ''), '未分类') AS cat, count(*) AS c
+            FROM query_log {where} {'AND' if where else 'WHERE'} NOT answerable
+            GROUP BY coalesce(nullif(category, ''), '未分类')
+            ORDER BY c DESC LIMIT 10
+            """, params).fetchall()
+
+    total, answered, refused, up, down = summary
+    hit_rate = round(answered / total * 100, 1) if total else 0.0
+    satisfaction = round(up / (up + down) * 100, 1) if (up + down) else None
+
+    return {
+        "summary": {
+            "total": total, "answered": answered, "refused": refused,
+            "up": up, "down": down,
+            "hit_rate": hit_rate, "satisfaction": satisfaction,
+        },
+        "trend": [{"date": d, "total": t, "answered": a} for d, t, a in trend],
+        "top_misses": [{"question": q, "count": c} for q, c in top_misses],
+        "by_category": [{"category": cat, "count": c} for cat, c in by_category],
+    }
+
+
+def purge(days: int) -> int:
+    """删除 N 天前的提问记录，返回删除条数。"""
+    with get_pool().connection() as conn:
+        cur = conn.execute(
+            "DELETE FROM query_log WHERE created_at < now() - make_interval(days => %s)",
+            (days,),
+        )
+        return cur.rowcount

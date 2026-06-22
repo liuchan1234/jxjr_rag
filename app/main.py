@@ -8,7 +8,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from . import config, auth, store, retrieval, llm, importer
+from . import config, auth, store, retrieval, llm, importer, stats
 from .db import init_db
 from .sources import build_sources, sse
 
@@ -90,20 +90,32 @@ def chat(request: Request, body: ChatIn, _=Depends(auth.require_user)):
         standalone, keywords = pre["standalone"], pre["keywords"]
         # ② 向量 + ILIKE 并行 → 合并 → 重排 → 阈值兜底
         result = retrieval.retrieve(standalone, keywords)
+        top_cat = (result["items"][0].get("category") if result["items"] else "") or ""
+        # 记录本次提问（命中率统计用），拿到 query_id 供反馈关联
+        query_id = store.log_query(question, standalone, result["answerable"],
+                                   result["top_score"], top_cat)
 
         if not result["answerable"]:
             msg = "抱歉，这个问题我暂时没有找到明确的制度规定，建议直接咨询人力资源部。"
             store.log_miss(question, standalone, result["top_score"], "miss", msg)
             yield sse({"type": "refused", "text": msg, "top_score": result["top_score"]})
-            yield sse({"type": "done", "answerable": False})
+            yield sse({"type": "done", "answerable": False, "query_id": query_id})
             return
 
         # ③ 流式生成（基于命中的标准答，禁编造）
-        for piece in llm.generate_answer_stream(standalone, result["items"]):
-            yield sse({"type": "token", "text": piece})
+        try:
+            for piece in llm.generate_answer_stream(standalone, result["items"]):
+                yield sse({"type": "token", "text": piece})
+        except Exception as e:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            yield sse({"type": "refused",
+                       "text": "生成回答时服务出错了，请稍后再试或联系管理员（可能是大模型接口配置/网络问题）。"})
+            yield sse({"type": "done", "answerable": False})
+            return
         # ④ 来源文档
         yield sse({"type": "sources", "items": build_sources(result["items"])})
-        yield sse({"type": "done", "answerable": True,
+        yield sse({"type": "done", "answerable": True, "query_id": query_id,
                    "top_score": result["top_score"], "rewritten": standalone})
 
     return StreamingResponse(
@@ -117,11 +129,14 @@ class FeedbackIn(BaseModel):
     question: str
     rewritten: str = ""
     answered: str = ""
-    vote: str  # up / down
+    vote: str               # up / down
+    query_id: int | None = None
 
 
 @app.post("/feedback")
 def feedback(body: FeedbackIn, _=Depends(auth.require_user)):
+    if body.query_id:
+        store.set_query_vote(body.query_id, body.vote)
     if body.vote == "down":
         store.log_miss(body.question, body.rewritten or body.question, 0.0,
                        "downvote", body.answered)
@@ -219,6 +234,19 @@ def api_import_status(job_id: str, _=Depends(auth.require_admin)):
     if not job:
         raise HTTPException(404, "任务不存在")
     return job
+
+
+# ---------------- 数据统计 ----------------
+
+@app.get("/api/admin/stats")
+def api_stats(days: int = 30, _=Depends(auth.require_admin)):
+    return stats.dashboard(days)
+
+
+@app.post("/api/admin/stats/purge")
+def api_stats_purge(days: int = 90, _=Depends(auth.require_admin)):
+    deleted = stats.purge(days)
+    return {"deleted": deleted}
 
 
 @app.get("/healthz")

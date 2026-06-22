@@ -6,7 +6,8 @@ load_dotenv()
 
 
 def _get(key: str, default: str = "") -> str:
-    return os.environ.get(key, default)
+    # 自动清掉复制粘贴常带进来的首尾空白 / Tab / 换行，避免 URL、模型名等被污染
+    return os.environ.get(key, default).strip()
 
 
 # ---- 数据库 ----

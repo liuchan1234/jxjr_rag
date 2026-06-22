@@ -87,7 +87,7 @@ function renderSources(wrap, items) {
   wrap.appendChild(box);
 }
 
-function renderFeedback(wrap, question, rewritten, answered) {
+function renderFeedback(wrap, question, rewritten, answered, queryId) {
   const box = document.createElement("div");
   box.className = "fb";
   const up = document.createElement("button");  up.textContent = "👍 有用";
@@ -96,7 +96,7 @@ function renderFeedback(wrap, question, rewritten, answered) {
     up.classList.remove("active"); down.classList.remove("active");
     btn.classList.add("active");
     fetch("/feedback", { method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ question, rewritten, answered, vote: v }) });
+      body: JSON.stringify({ question, rewritten, answered, vote: v, query_id: queryId }) });
   }
   up.onclick = () => vote("up", up);
   down.onclick = () => vote("down", down);
@@ -111,7 +111,7 @@ async function send() {
   addMsg("user", question);
   qEl.value = "";
   const { wrap, bubble } = addMsg("bot", "");
-  let answer = "", rewritten = "", refused = false;
+  let answer = "", rewritten = "", refused = false, queryId = null;
 
   try {
     const resp = await fetch("/chat", {
@@ -136,7 +136,8 @@ async function send() {
           answer = evt.text; bubble.textContent = answer; }
         else if (evt.type === "sources") { renderSources(wrap, evt.items); }
         else if (evt.type === "done") { rewritten = evt.rewritten || question;
-          if (!refused) renderFeedback(wrap, question, rewritten, answer); }
+          queryId = evt.query_id || null;
+          if (!refused) renderFeedback(wrap, question, rewritten, answer, queryId); }
         chat.scrollTop = chat.scrollHeight;
       }
     }

@@ -113,3 +113,21 @@ def set_miss_status(miss_id: int, status: str):
             "UPDATE miss_log SET status = %s, updated_at = now() WHERE id = %s",
             (status, miss_id),
         )
+
+
+# ---------------- 提问日志（命中率统计） ----------------
+
+def log_query(question: str, rewritten: str, answerable: bool,
+              top_score: float, category: str = "") -> int:
+    with get_pool().connection() as conn:
+        row = conn.execute(
+            """INSERT INTO query_log (question, rewritten, answerable, top_score, category)
+               VALUES (%s,%s,%s,%s,%s) RETURNING id""",
+            (question, rewritten, answerable, top_score, category or None),
+        ).fetchone()
+    return row[0]
+
+
+def set_query_vote(query_id: int, vote: str):
+    with get_pool().connection() as conn:
+        conn.execute("UPDATE query_log SET vote = %s WHERE id = %s", (vote, query_id))

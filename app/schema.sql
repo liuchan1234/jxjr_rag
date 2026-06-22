@@ -50,3 +50,19 @@ CREATE TABLE IF NOT EXISTS miss_log (
 );
 
 CREATE INDEX IF NOT EXISTS miss_log_status_idx ON miss_log (status);
+
+-- ============ 提问日志表（用于命中率统计） ============
+-- 每一次提问都落一条（无论命中与否），统计看板的数据来源
+CREATE TABLE IF NOT EXISTS query_log (
+    id           BIGSERIAL PRIMARY KEY,
+    question     TEXT NOT NULL,             -- 用户原始问题
+    rewritten    TEXT,                      -- 改写后的独立问题
+    answerable   BOOLEAN NOT NULL,          -- 是否给出了答案（未触发兜底）
+    top_score    REAL,                      -- 重排最高分
+    category     TEXT,                      -- 命中（或最接近）条目的分类，用于分类维度分析
+    vote         TEXT,                      -- up / down / NULL（用户反馈）
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS query_log_created_idx ON query_log (created_at);
+CREATE INDEX IF NOT EXISTS query_log_answerable_idx ON query_log (answerable);
