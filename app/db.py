@@ -34,8 +34,13 @@ def init_db() -> None:
     """启动时建扩展 + 建表（幂等）。"""
     schema_path = pathlib.Path(__file__).parent / "schema.sql"
     sql = schema_path.read_text(encoding="utf-8")
-    # psycopg3 的 execute 一次只能跑一条语句，按 ; 拆开逐条执行
-    statements = [s.strip() for s in sql.split(";") if s.strip()]
+    # 先去掉 -- 行注释（注释里可能含 ;，会干扰拆分），再按 ; 拆成单条语句
+    no_comment = "\n".join(
+        line[: line.find("--")] if "--" in line else line
+        for line in sql.splitlines()
+    )
+    # psycopg3 的 execute 一次只能跑一条语句，逐条执行
+    statements = [s.strip() for s in no_comment.split(";") if s.strip()]
     with psycopg.connect(config.DATABASE_URL, autocommit=True) as conn:
         conn.execute("CREATE EXTENSION IF NOT EXISTS vector;")
         for stmt in statements:

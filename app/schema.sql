@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS qa_items (
     is_primary   BOOLEAN NOT NULL DEFAULT FALSE,  -- 是否为标准问
     answer       TEXT NOT NULL,              -- 标准答
     category     TEXT,                       -- 知识分类
-    tags         TEXT,                       -- 知识标签（原始 ; 分隔串，便于 ILIKE）
+    tags         TEXT,                       -- 知识标签（原始分隔串，便于 ILIKE）
     permission   TEXT DEFAULT '公开',        -- 适用权限
     source_doc   TEXT,                       -- 来源文档（文件名，可能多个）
     version      TEXT,                       -- 版本号
