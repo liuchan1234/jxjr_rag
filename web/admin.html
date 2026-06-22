@@ -601,11 +601,18 @@ async function loadPdfs() {
       ? `<a class="pill" style="background:#eef2ff;color:#3730a3;text-decoration:none" href="/docs/${enc(n)}" target="_blank">打开</a>
          <button class="ghost" onclick="pdfRowUpload('${enc(n)}')">替换</button>`
       : `<span class="pill r">✗ 缺失</span> <button onclick="pdfRowUpload('${enc(n)}')">上传</button>`;
-    const st = x.status === "deprecated"
-      ? `<span class="pill r">已废弃</span>` : `<span class="pill g">启用</span>`;
-    const op = x.status === "deprecated"
-      ? `<button class="ghost" onclick="restoreDoc('${enc(n)}')">恢复</button>`
-      : `<button class="danger" onclick="deprecateDoc('${enc(n)}')">废弃…</button>`;
+    let st, op;
+    if (x.status === "discarded") {
+      st = `<span class="pill r">已废弃</span>`; op = `<span style="color:#9ca3af">—</span>`;
+    } else if (x.status === "disabled") {
+      st = `<span class="pill y">已停用</span>`;
+      op = `<button onclick="docAction('${enc(n)}','enable')">启用</button>
+            <button class="danger" onclick="docAction('${enc(n)}','discard')">废弃</button>`;
+    } else {
+      st = `<span class="pill g">启用中</span>`;
+      op = `<button class="ghost" onclick="docAction('${enc(n)}','disable')">停用</button>
+            <button class="danger" onclick="docAction('${enc(n)}','discard')">废弃</button>`;
+    }
     return `<tr><td>${esc(n)}</td><td>${pdf}</td><td>${st}</td>
       <td class="num">${x.active_qa}/${x.total_qa}</td><td class="num">${op}</td></tr>`;
   }).join("");
@@ -615,40 +622,30 @@ async function loadPdfs() {
     : "<p style='color:#9ca3af'>知识库里还没有引用任何文件</p>";
 }
 
-async function deprecateDoc(encodedName) {
+async function docAction(encodedName, action) {
   const name = decodeURIComponent(encodedName);
-  // 先预览影响
-  const ir = await fetch("/api/admin/documents/impact?filename=" + encodeURIComponent(name));
-  const im = await ir.json();
-  const base = `废弃《${name}》：将处理 ${im.solo} 条仅属于该文件的问答` +
-    (im.shared ? `；另有 ${im.shared} 条同时引用了其它文件，不会改动。` : "。");
-  // 软归档 or 硬删除
-  const hard = confirm(base + "\n\n点「确定」= 彻底删除（不可恢复，含PDF）；点「取消」后可选软归档。");
-  let mode, drop = false;
-  if (hard) { mode = "hard"; drop = true; }
-  else {
-    if (!confirm(base + "\n\n改为软归档（停用、从检索排除，可随时恢复）？")) return;
-    mode = "soft";
+  if (action === "enable") {
+    if (!confirm(`启用《${name}》：重新启用其被停用的问答？`)) return;
+  } else {
+    // 停用 / 废弃 前先预览影响
+    const ir = await fetch("/api/admin/documents/impact?filename=" + encodeURIComponent(name));
+    const im = await ir.json();
+    const tail = im.shared ? `；另有 ${im.shared} 条同时引用了其它文件，不会改动。` : "。";
+    const msg = action === "disable"
+      ? `停用《${name}》：将停用 ${im.solo} 条仅属于该文件的问答（从检索排除，可随时恢复）${tail}\n\n确定停用？`
+      : `⚠️ 彻底废弃《${name}》：将永久删除 ${im.solo} 条问答及其向量，并删除对应 PDF，不可恢复${tail}\n\n确定废弃？`;
+    if (!confirm(msg)) return;
   }
-  const r = await fetch("/api/admin/documents/deprecate", {
+  const r = await fetch("/api/admin/documents/action", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ filename: name, mode, drop_pdf: drop })
+    body: JSON.stringify({ filename: name, action })
   });
+  if (!r.ok) { alert("操作失败：" + (await r.text())); return; }
   const j = await r.json();
-  alert((mode === "hard" ? "已删除 " : "已归档 ") + j.affected + " 条问答" +
-    (j.shared_skipped ? `，跳过共享条目 ${j.shared_skipped} 条` : ""));
-  loadPdfs();
-}
-
-async function restoreDoc(encodedName) {
-  const name = decodeURIComponent(encodedName);
-  if (!confirm(`恢复《${name}》：重新启用其被软归档的问答？`)) return;
-  const r = await fetch("/api/admin/documents/restore", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ filename: name })
-  });
-  const j = await r.json();
-  alert("已恢复 " + j.restored + " 条问答");
+  const tip = action === "enable" ? `已启用 ${j.restored} 条问答`
+    : action === "disable" ? `已停用 ${j.affected} 条问答`
+    : `已废弃删除 ${j.affected} 条问答`;
+  alert(tip + (j.shared_skipped ? `，跳过共享条目 ${j.shared_skipped} 条` : ""));
   loadPdfs();
 }
 

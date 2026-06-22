@@ -83,37 +83,47 @@ def impact(filename: str) -> dict:
     return {"filename": filename, "solo": len(solo), "shared": len(shared)}
 
 
-def deprecate(filename: str, mode: str = "soft", drop_pdf: bool = False) -> dict:
-    """废弃文件：mode=soft 软归档独占问答；mode=hard 硬删除独占问答。共享问答不动。"""
+def disable(filename: str) -> dict:
+    """停用（软归档）：把独占本文件的问答停用、从检索排除，可恢复。共享问答不动。"""
     solo, shared = _classify(filename)
     with get_pool().connection() as conn:
         if solo:
-            if mode == "hard":
-                conn.execute("DELETE FROM qa_items WHERE id = ANY(%s)", (solo,))
-            else:
-                conn.execute("UPDATE qa_items SET active = FALSE WHERE id = ANY(%s)", (solo,))
+            conn.execute("UPDATE qa_items SET active = FALSE WHERE id = ANY(%s)", (solo,))
         conn.execute(
-            "UPDATE documents SET status = 'deprecated', deprecated_at = now() WHERE filename = %s",
+            "UPDATE documents SET status = 'disabled', deprecated_at = now() WHERE filename = %s",
             (filename,),
         )
-    if drop_pdf:
-        pdfs.delete_pdf(filename)
-    return {"affected": len(solo), "shared_skipped": len(shared), "mode": mode}
+    return {"affected": len(solo), "shared_skipped": len(shared)}
 
 
-def restore(filename: str) -> dict:
-    """恢复文件：把"独占本文件且当前停用"的问答重新启用，文档状态置回 active。"""
+def enable(filename: str) -> dict:
+    """启用（恢复）：把"独占本文件且当前停用"的问答重新启用，文档状态置回 active。"""
     with get_pool().connection() as conn:
         rows = conn.execute(
             "SELECT id, source_doc FROM qa_items WHERE active = FALSE AND source_doc ILIKE %s",
             (f"%{filename}%",),
         ).fetchall()
-        restore_ids = [qid for qid, sd in rows
-                       if filename in _extract(sd) and len(_extract(sd)) <= 1]
-        if restore_ids:
-            conn.execute("UPDATE qa_items SET active = TRUE WHERE id = ANY(%s)", (restore_ids,))
+        ids = [qid for qid, sd in rows
+               if filename in _extract(sd) and len(_extract(sd)) <= 1]
+        if ids:
+            conn.execute("UPDATE qa_items SET active = TRUE WHERE id = ANY(%s)", (ids,))
         conn.execute(
             "UPDATE documents SET status = 'active', deprecated_at = NULL WHERE filename = %s",
             (filename,),
         )
-    return {"restored": len(restore_ids)}
+    return {"restored": len(ids)}
+
+
+def discard(filename: str, drop_pdf: bool = True) -> dict:
+    """废弃（硬删除）：永久删除独占本文件的问答及向量，并删 PDF。共享问答不动。"""
+    solo, shared = _classify(filename)
+    with get_pool().connection() as conn:
+        if solo:
+            conn.execute("DELETE FROM qa_items WHERE id = ANY(%s)", (solo,))
+        conn.execute(
+            "UPDATE documents SET status = 'discarded', deprecated_at = now() WHERE filename = %s",
+            (filename,),
+        )
+    if drop_pdf:
+        pdfs.delete_pdf(filename)
+    return {"affected": len(solo), "shared_skipped": len(shared)}

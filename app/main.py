@@ -291,24 +291,20 @@ def api_doc_impact(filename: str, _=Depends(auth.require_admin)):
     return documents.impact(filename)
 
 
-class DeprecateIn(BaseModel):
+class DocActionIn(BaseModel):
     filename: str
-    mode: str = "soft"          # soft / hard
-    drop_pdf: bool = False
+    action: str   # disable / enable / discard
 
 
-@app.post("/api/admin/documents/deprecate")
-def api_doc_deprecate(body: DeprecateIn, _=Depends(auth.require_admin)):
-    return documents.deprecate(body.filename, body.mode, body.drop_pdf)
-
-
-class RestoreIn(BaseModel):
-    filename: str
-
-
-@app.post("/api/admin/documents/restore")
-def api_doc_restore(body: RestoreIn, _=Depends(auth.require_admin)):
-    return documents.restore(body.filename)
+@app.post("/api/admin/documents/action")
+def api_doc_action(body: DocActionIn, _=Depends(auth.require_admin)):
+    if body.action == "disable":
+        return documents.disable(body.filename)
+    if body.action == "enable":
+        return documents.enable(body.filename)
+    if body.action == "discard":
+        return documents.discard(body.filename)
+    raise HTTPException(400, "未知操作")
 
 
 @app.get("/healthz")
