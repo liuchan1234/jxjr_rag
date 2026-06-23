@@ -40,7 +40,10 @@
 <body>
   <header>
     <h1>HR 智能问答</h1>
-    <a href="/logout">退出</a>
+    <div>
+      <a href="#" id="newchat" style="margin-right:16px;">＋ 新对话</a>
+      <a href="/logout">退出</a>
+    </div>
   </header>
   <div id="chat">
     <div class="msg bot"><div class="bubble">你好，我是 HR 制度问答助手。可以问我关于淘汰标准、补贴、考勤、举荐、入职等制度问题。</div></div>
@@ -56,8 +59,19 @@
 const chat = document.getElementById("chat");
 const qEl = document.getElementById("q");
 const sendBtn = document.getElementById("send");
+const GREET = chat.innerHTML;   // 初始问候，用于"新对话"重置
 let history = [];
 let busy = false;
+
+// 新对话：清空历史和界面，避免上一个话题污染后续检索
+document.getElementById("newchat").onclick = (e) => {
+  e.preventDefault();
+  if (busy) return;
+  history = [];
+  chat.innerHTML = GREET;
+  qEl.value = "";
+  qEl.focus();
+};
 
 function addMsg(role, text, cls="") {
   const wrap = document.createElement("div");

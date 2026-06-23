@@ -88,8 +88,8 @@ def chat(request: Request, body: ChatIn, _=Depends(auth.require_user)):
         # ① 改写 + 抽关键词
         pre = llm.rewrite_and_extract(history, question)
         standalone, keywords = pre["standalone"], pre["keywords"]
-        # ② 向量 + ILIKE 并行 → 合并 → 重排 → 阈值兜底
-        result = retrieval.retrieve(standalone, keywords)
+        # ② 双查询检索（原始问题+改写问题）→ 合并 → 重排取最高 → 阈值兜底
+        result = retrieval.retrieve(question, standalone, keywords)
         top_cat = (result["items"][0].get("category") if result["items"] else "") or ""
         # 记录本次提问（命中率统计用），拿到 query_id 供反馈关联
         query_id = store.log_query(question, standalone, result["answerable"],
