@@ -34,6 +34,8 @@ SESSION_SECRET = _get("SESSION_SECRET", "dev-secret-change-me")
 VECTOR_TOPK = int(_get("VECTOR_TOPK", "20"))
 FINAL_TOPK = int(_get("FINAL_TOPK", "5"))
 RERANK_THRESHOLD = float(_get("RERANK_THRESHOLD", "0.35"))
+# 来源文档显示过滤：只展示重排分 ≥ 最高分×该比例 的来源（仅影响展示，不影响检索）
+SOURCE_SCORE_RATIO = float(_get("SOURCE_SCORE_RATIO", "0.5"))
 
 # ---- PDF 托管目录 ----
 PDF_DIR = _get("PDF_DIR", "docs")

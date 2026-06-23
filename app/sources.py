@@ -27,6 +27,19 @@ def _pdf_url(filename: str) -> str | None:
     return None
 
 
+def filter_relevant(items: list[dict], ratio: float) -> list[dict]:
+    """只保留重排分 ≥ 最高分×ratio 的条目，滤掉"陪跑"候选；至少保留最高分那条。
+    仅用于显示来源，不影响检索与答案。"""
+    if not items:
+        return items
+    scored = [it.get("_score") for it in items if it.get("_score") is not None]
+    if not scored:
+        return items
+    cutoff = max(scored) * ratio
+    kept = [it for it in items if it.get("_score", 0) >= cutoff]
+    return kept or [max(items, key=lambda x: x.get("_score", 0))]
+
+
 def build_sources(items: list[dict]) -> list[dict]:
     out, seen = [], set()
     for it in items:

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from . import config, auth, store, retrieval, llm, importer, stats, pdfs, documents
 from .db import init_db
-from .sources import build_sources, sse
+from .sources import build_sources, filter_relevant, sse
 
 BASE = pathlib.Path(__file__).parent
 WEB = BASE.parent / "web"
@@ -113,8 +113,9 @@ def chat(request: Request, body: ChatIn, _=Depends(auth.require_user)):
                        "text": "生成回答时服务出错了，请稍后再试或联系管理员（可能是大模型接口配置/网络问题）。"})
             yield sse({"type": "done", "answerable": False})
             return
-        # ④ 来源文档
-        yield sse({"type": "sources", "items": build_sources(result["items"])})
+        # ④ 来源文档（按重排分过滤掉陪跑候选，只显示真正相关的来源）
+        src_items = filter_relevant(result["items"], config.SOURCE_SCORE_RATIO)
+        yield sse({"type": "sources", "items": build_sources(src_items)})
         yield sse({"type": "done", "answerable": True, "query_id": query_id,
                    "top_score": result["top_score"], "rewritten": standalone})
 
