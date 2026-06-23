@@ -1,4 +1,7 @@
 """命中率统计聚合：所有数字都来自 query_log 表。"""
+import csv
+import io
+
 from .db import get_pool
 
 
@@ -116,6 +119,39 @@ def dashboard(days: int = 30) -> dict:
             {"category": cat, "count": c, "hit": int(hit)} for cat, c, hit in top_categories
         ],
     }
+
+
+def export_queries(days: int = 0, answerable: str = "all") -> bytes:
+    """把真实提问导成 CSV（按问题去重、带提问次数），附待填的评测列。
+    带 UTF-8 BOM，Excel 直接打开不乱码。"""
+    where, params = _where(days)
+    cond = []
+    if where:
+        cond.append(where.replace("WHERE ", ""))
+    if answerable == "yes":
+        cond.append("answerable")
+    elif answerable == "no":
+        cond.append("NOT answerable")
+    where_sql = ("WHERE " + " AND ".join(cond)) if cond else ""
+    sql = f"""
+        SELECT coalesce(rewritten, question) AS q, count(*) AS c,
+               count(*) FILTER (WHERE answerable) AS ans, max(category) AS cat
+        FROM query_log {where_sql}
+        GROUP BY coalesce(rewritten, question)
+        ORDER BY c DESC
+    """
+    with get_pool().connection() as conn:
+        rows = conn.execute(sql, params).fetchall()
+
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["问题", "提问次数", "是否答上过", "分类",
+                "期望答案要点(待填)", "是否应答 应答/应拒(待填)", "命中是否正确(待填)", "备注"])
+    for q, c, ans, cat in rows:
+        status = "是" if ans == c else ("否" if ans == 0 else "部分")
+        w.writerow([q, c, status, cat or "", "", "", "", ""])
+    bom = "﻿"   # Excel 靠它识别 UTF-8，避免中文乱码
+    return (bom + buf.getvalue()).encode("utf-8")
 
 
 def purge(days: int) -> int:

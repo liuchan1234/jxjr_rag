@@ -2,7 +2,7 @@
 import pathlib
 
 from fastapi import FastAPI, Request, Depends, HTTPException, Form, UploadFile, File
-from fastapi.responses import StreamingResponse, HTMLResponse, RedirectResponse, JSONResponse
+from fastapi.responses import StreamingResponse, HTMLResponse, RedirectResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.concurrency import run_in_threadpool
@@ -257,6 +257,16 @@ def api_stats(days: int = 30, _=Depends(auth.require_admin)):
 def api_stats_purge(days: int = 90, _=Depends(auth.require_admin)):
     deleted = stats.purge(days)
     return {"deleted": deleted}
+
+
+@app.get("/api/admin/export/queries")
+def api_export_queries(days: int = 0, answerable: str = "all", _=Depends(auth.require_admin)):
+    data = stats.export_queries(days, answerable)
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="eval_queries.csv"'},
+    )
 
 
 # ---------------- 源 PDF 补全管理 ----------------

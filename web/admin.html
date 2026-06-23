@@ -160,6 +160,7 @@
         <option value="0">全部</option>
       </select>
       <button class="ghost" onclick="loadStats()">刷新</button>
+      <button onclick="exportQueries()">导出提问（评测集）</button>
       <span style="flex:1"></span>
       <button class="ghost" onclick="purgeLogs()">清理旧记录…</button>
     </div>
@@ -607,6 +608,11 @@ async function loadStats() {
       <td class="num">${x.down}</td><td class="num">${x.asked}</td>
       <td class="num">${x.avg_score == null ? "—" : x.avg_score}</td></tr>`).join("")}
     </tbody></table>` : "<p style='color:#9ca3af'>暂无差评 👍</p>";
+}
+
+function exportQueries() {
+  const days = document.getElementById("stats-range").value;
+  window.location.href = "/api/admin/export/queries?days=" + days;
 }
 
 async function purgeLogs() {
