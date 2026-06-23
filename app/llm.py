@@ -66,18 +66,15 @@ _ANSWER_SYSTEM = (
     "2. 如果参考资料不足以回答用户问题，必须如实说明「暂时没有这个问题的明确规定」，"
     "并建议咨询人力资源部，不要硬凑答案。\n"
     "3. 回答要简洁、准确、口语化，直接答要点。\n"
-    "4. 不要在正文里编造来源；来源由系统单独展示。"
+    "4. 不要在正文里写「（来源：…）」这类来源标注，也不要提及「资料1」「资料2」之类的编号；"
+    "来源由系统单独展示给用户，你只需直接给出答案内容。"
 )
 
 
 def build_context(items: list[dict]) -> str:
-    blocks = []
-    for i, it in enumerate(items, 1):
-        blocks.append(
-            f"[资料{i}]\n问题：{it['question']}\n答案：{it['answer']}\n"
-            f"（分类：{it.get('category') or '-'}｜来源：{it.get('source_doc') or '-'}）"
-        )
-    return "\n\n".join(blocks)
+    # 不带"[资料N]"编号、不带"（来源：…）"，避免模型把这些抄进正文；来源由系统单独展示
+    blocks = [f"问题：{it['question']}\n答案：{it['answer']}" for it in items]
+    return "\n\n---\n\n".join(blocks)
 
 
 def generate_answer_stream(question: str, items: list[dict]) -> Iterator[str]:
